@@ -1,0 +1,109 @@
+2026-02-14 11:44:41.287735: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-02-14 11:44:45.485586: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+INFO:     Will watch for changes in these directories: ['d:\\Desktop\\aml project\\gujarati_keyboard_app\\backend']
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     Started reloader process [12772] using WatchFiles
+2026-02-14 11:44:49.386506: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-02-14 11:44:51.520996: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+INFO:     Started server process [19220]
+INFO:     Waiting for application startup.
+2026-02-14 11:44:53.089601: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: SSE3 SSE4.1 SSE4.2 AVX AVX2 FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+INFO:     Application startup complete.
+WARNING:  WatchFiles detected changes in 'test_api.py'. Reloading...
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [19220]
+Loading trained model...
+Tokenizer loaded from d:\Desktop\aml project\gujarati_keyboard_app\backend\saved_model\tokenizer.json (vocab_size=58)
+Model and tokenizer loaded successfully!
+Shutting down...
+2026-02-14 11:45:25.267770: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+2026-02-14 11:45:27.408315: I tensorflow/core/util/port.cc:153] oneDNN custom operations are on. You may see slightly different numerical results due to floating-point round-off errors from different computation orders. To turn them off, set the environment variable `TF_ENABLE_ONEDNN_OPTS=0`.
+INFO:     Started server process [13728]
+INFO:     Waiting for application startup.
+2026-02-14 11:45:28.901376: I tensorflow/core/platform/cpu_feature_guard.cc:210] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: SSE3 SSE4.1 SSE4.2 AVX AVX2 FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+INFO:     Application startup complete.
+Loading trained model...
+Tokenizer loaded from d:\Desktop\aml project\gujarati_keyboard_app\backend\saved_model\tokenizer.json (vocab_size=58)
+Model and tokenizer loaded successfully!
+INFO:     127.0.0.1:65519 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65519 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49164 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49164 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49165 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49189 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49190 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49220 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49221 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49244 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49246 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49272 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49275 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49307 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49308 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54304 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54305 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54329 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54330 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54356 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54357 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58564 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58565 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58592 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58593 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52520 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52521 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58463 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58464 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59148 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59148 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59171 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59171 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59172 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59197 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59198 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62720 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62723 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62753 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62754 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62778 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62779 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51836 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51839 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51860 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51861 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51886 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51887 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56857 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56861 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56886 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56888 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56936 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56938 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56964 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52991 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60250 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60251 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61124 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61128 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60546 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60549 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59645 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59646 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49393 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49394 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50802 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50802 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61090 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61108 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61108 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61713 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61731 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59437 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52676 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64123 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64138 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58567 - "GET /health HTTP/1.1" 200 OK

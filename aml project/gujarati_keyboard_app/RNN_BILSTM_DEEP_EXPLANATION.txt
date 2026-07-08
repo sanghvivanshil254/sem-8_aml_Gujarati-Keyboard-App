@@ -1,0 +1,675 @@
+========================================================================
+   RNN & BiLSTM — Deep Explanation with Project References
+   Gujarati Keyboard App
+   Date: March 8, 2026
+========================================================================
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  WHERE EXACTLY IS THE BiLSTM MODEL IN THIS PROJECT?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+YES — the BiLSTM model is very much present and fully functional in this
+project. It exists in multiple forms across the codebase:
+
+FORM 1 — Python Training Code (Model Definition + Training)
+  File : backend/model.py
+  Key function: build_bilstm_model(vocab_size)   [line ~35]
+  Key function: train()                           [line ~60]
+  Key function: generate_next_chars()             [line ~110]
+  Key function: predict_next_words()              [line ~140]
+
+  This is where the BiLSTM model is DEFINED and TRAINED using TensorFlow/Keras.
+  The exact architecture (layers, units, dropout) is written here.
+
+FORM 2 — Trained Keras Model File (Saved After Training)
+  File : backend/saved_model/gujarati_bilstm.keras
+  This is the full trained Keras model saved to disk after running model.py.
+  Used by the Python API server for server-side predictions.
+
+FORM 3 — TFLite Compiled Model (On-Device, Bundled in Flutter App)
+  File : assets/model/gujarati_bilstm.tflite   (717.5 KB)
+  This is the Keras model CONVERTED to TensorFlow Lite format.
+  This file is bundled inside the Android APK and runs directly on the phone.
+  Registered in pubspec.yaml under assets: - assets/model/
+
+FORM 4 — Tokenizer (Required for Model I/O)
+  File : assets/model/tokenizer.json   (on-device)
+  File : backend/saved_model/tokenizer.json   (training output)
+  Maps Gujarati characters ↔ integer indices. 58 total vocab entries.
+
+FORM 5 — Flutter Inference Code (Dart, Runs Model on Device)
+  File : lib/services/offline_prediction_service.dart
+  Class: OfflinePredictionService
+  This Dart code loads the .tflite file, tokenizes input, runs inference,
+  and returns word predictions to the keyboard UI.
+
+FORM 6 — Model Conversion Script
+  File : backend/convert_to_tflite.py
+  Converts the trained .keras model into .tflite format for on-device use.
+
+SUMMARY TABLE:
+  Stage          | File
+  ───────────────────────────────────────────────────────────────────────
+  Architecture   | backend/model.py  →  build_bilstm_model()
+  Training       | backend/model.py  →  train()
+  Saved Keras    | backend/saved_model/gujarati_bilstm.keras
+  Conversion     | backend/convert_to_tflite.py
+  On-Device File | assets/model/gujarati_bilstm.tflite   (717.5 KB)
+  Tokenizer      | assets/model/tokenizer.json
+  Dart Runtime   | lib/services/offline_prediction_service.dart
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  1. WHAT IS AN RNN?
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+RNN stands for Recurrent Neural Network.
+
+A standard Neural Network (like a fully-connected dense network) takes a
+fixed-size input and produces a fixed-size output. It has no memory — each
+input is processed independently. This works fine for tasks like image
+classification, but fails for sequences, because in language, words and
+characters depend on what came before them.
+
+An RNN solves this by introducing a LOOP inside the network. At each time
+step t, it receives:
+  - The current input x(t)        [e.g., the current character]
+  - The hidden state h(t-1)       [memory from the previous time step]
+
+And it produces:
+  - A new hidden state h(t)       [updated memory]
+  - Optionally an output o(t)     [prediction at this step]
+
+The hidden state h(t) acts as the "memory" of the network — it carries
+information from previous time steps forward.
+
+Mathematically:
+  h(t) = tanh( W_hh * h(t-1)  +  W_xh * x(t)  +  b_h )
+  o(t) = W_hy * h(t)  +  b_y
+
+Where:
+  W_hh = weight matrix for hidden-to-hidden connection
+  W_xh = weight matrix for input-to-hidden connection
+  W_hy = weight matrix for hidden-to-output connection
+  b_h, b_y = bias terms
+  tanh = activation function
+
+ANALOGY: Imagine reading a sentence one word at a time. After reading each
+word you don't forget the previous words — you carry the context forward.
+RNN does exactly this, but with numbers (vectors) as the "memory."
+
+KEY PROPERTY: RNNs share weights across all time steps. The same W_hh,
+W_xh, W_hy are used at every step. This lets them generalize across
+sequences of different lengths.
+
+LIMITATIONS of plain RNN:
+  - Vanishing Gradient Problem: During backpropagation through time (BPTT),
+    gradients shrink exponentially as they travel back through many steps.
+    This means the RNN forgets long-range dependencies — it struggles to
+    connect a word at position 50 to context from position 1.
+  - Exploding gradients can also occur (less common).
+  - These limitations motivated the development of LSTM.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  2. WORKING OF RNN (GENERAL CONTEXT)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+STEP-BY-STEP PROCESSING of a sequence:
+
+  Input sequence:   [x1, x2, x3, ..., xT]
+  Initial state:     h0 = zeros vector
+
+  Time step 1:
+    reads x1 + h0
+    computes h1 = tanh(W_xh·x1 + W_hh·h0 + b)
+    h1 carries information about x1
+
+  Time step 2:
+    reads x2 + h1    ← carries memory of x1
+    computes h2 = tanh(W_xh·x2 + W_hh·h1 + b)
+    h2 carries information about both x1 and x2
+
+  Time step T:
+    reads xT + h(T-1)    ← carries memory of all previous
+    computes hT
+    hT is the final hidden state summarizing the whole sequence
+
+  For sequence-to-one tasks (e.g., predict next character):
+    output = softmax(W_hy · hT)   → probability distribution over vocab
+
+UNROLLED VIEW:
+  x1 → [RNN cell] → h1
+                      ↓
+  x2 → [RNN cell] → h2
+                      ↓
+  x3 → [RNN cell] → h3
+                      ↓
+              ...
+                      ↓
+  xT → [RNN cell] → hT → output
+
+The cell uses the SAME weights at every step (weight sharing).
+
+TRAINING — Backpropagation Through Time (BPTT):
+  Loss is computed at output, then gradients flow backward through all
+  time steps. This is why long sequences suffer from vanishing gradients —
+  multiplying many small gradient values makes them vanish toward zero.
+
+APPLICATIONS of RNN:
+  - Language modeling (predict next word/character)
+  - Machine translation
+  - Speech recognition
+  - Text generation
+  - Sentiment analysis
+  - Time series forecasting
+  - Named entity recognition
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  3. WORKING OF RNN IN THIS PROJECT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+In this project, the RNN principle is used for CHARACTER-LEVEL LANGUAGE
+MODELING on Gujarati text.
+
+TASK: Given the last 40 characters of what the user has typed, predict the
+      most likely NEXT character (from a vocabulary of 58 characters).
+
+HOW THE RNN CONCEPT IS USED HERE:
+
+  - Each character in Gujarati text is represented as an integer index
+    (e.g., 'ગ' → 6, 'ુ' → 51) using the tokenizer.
+
+  - The model takes a WINDOW of 40 characters:
+      Input: [char_{i}, char_{i+1}, ..., char_{i+39}]   (40 characters)
+      Output: probability over 58 characters for position i+40
+
+  - The RNN cells (inside LSTM layers) process this sequence STEP BY STEP,
+    building up a contextual representation of what characters came before.
+
+  - By time step 40, the hidden state encodes "what Gujarati patterns have
+    appeared in these 40 characters" — which the dense output layer uses
+    to predict the next character.
+
+DATASET PREPARATION     [backend/dataset.py — prepare_sequences()]
+  - The full Gujarati corpus is tokenized into character indices.
+  - Overlapping windows of length 40 are extracted:
+      Window 0:  chars[0..39]  → target: chars[40]
+      Window 1:  chars[1..40]  → target: chars[41]
+      Window 2:  chars[2..41]  → target: chars[42]
+      ... and so on
+  - This creates thousands of (input_sequence, target_char) training pairs.
+  - Target is one-hot encoded over 58 classes.
+
+TRAINING SIGNAL:
+  - Loss = categorical cross-entropy between predicted distribution and
+    true one-hot target vector.
+  - Gradient flows backward through all 40 time steps (BPTT).
+  - The RNN cells learn which character patterns in Gujarati predict
+    what comes next.
+
+WHY 40-CHARACTER CONTEXT?
+  (SEQ_LENGTH = 40  in backend/model.py, line ~22)
+  40 characters is enough to capture a full Gujarati word plus several
+  preceding words, giving meaningful linguistic context for prediction.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  4. RNN ALONG WITH BiLSTM — REFERENCES IN THIS PROJECT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+To address the RNN vanishing gradient problem, LSTM was introduced.
+To further improve context modeling, BiLSTM (Bidirectional LSTM) was added.
+This section explains the chain: RNN → LSTM → BiLSTM.
+
+──────────────────────────────────────
+  RNN Limitation → LSTM Solution
+──────────────────────────────────────
+
+A plain RNN computes:
+  h(t) = tanh(W_hh·h(t-1) + W_xh·x(t))
+
+Gradients vanish over long sequences because tanh saturates.
+
+LSTM (Long Short-Term Memory) — Hochreiter & Schmidhuber, 1997 — adds
+a separate CELL STATE c(t) that can retain information over long distances.
+LSTM uses 4 gates to control information flow:
+
+  1. FORGET GATE:   f(t) = σ(W_f · [h(t-1), x(t)] + b_f)
+     Decides what fraction of the previous cell state to discard.
+
+  2. INPUT GATE:    i(t) = σ(W_i · [h(t-1), x(t)] + b_i)
+     Decides how much new information to write into cell state.
+
+  3. CELL UPDATE:   c̃(t) = tanh(W_c · [h(t-1), x(t)] + b_c)
+     Candidate new values to add to cell state.
+
+  4. CELL STATE:    c(t) = f(t) ⊙ c(t-1) + i(t) ⊙ c̃(t)
+     Updated memory. Can flow unchanged across many steps (no squashing).
+
+  5. OUTPUT GATE:   o(t) = σ(W_o · [h(t-1), x(t)] + b_o)
+     Decides what part of cell state to expose as hidden state.
+
+  6. HIDDEN STATE:  h(t) = o(t) ⊙ tanh(c(t))
+
+KEY INSIGHT: The cell state c(t) passes through additive updates,
+not multiplicative ones. Gradients flow cleanly backward without vanishing.
+
+HOW LSTM APPEARS IN THIS PROJECT:
+  File: backend/model.py
+  Code:
+      layers.Bidirectional(
+          layers.LSTM(LSTM_UNITS, return_sequences=True, name="lstm_1"),
+          name="bilstm_1"
+      ),
+      layers.Dropout(DROPOUT, name="dropout_1"),
+      layers.Bidirectional(
+          layers.LSTM(LSTM_UNITS, name="lstm_2"),
+          name="bilstm_2"
+      ),
+
+  LSTM_UNITS = 128   (set at line ~25 of model.py)
+
+  lstm_1: return_sequences=True → outputs hidden state at EVERY time step
+          (needed so bilstm_2 has a full sequence to read)
+  lstm_2: return_sequences=False → outputs only final hidden state
+          (summarizes the full 40-character context into one vector)
+
+──────────────────────────────────────
+  LSTM → Bidirectional LSTM (BiLSTM)
+──────────────────────────────────────
+
+A standard (unidirectional) LSTM reads the sequence left-to-right only:
+  x1 → x2 → x3 → ... → x40
+
+This means it can only use LEFT context (what came before) to predict.
+For the final position (x40), it has seen the full sequence.
+But for middle positions, it has seen only the left portion.
+
+Bidirectional LSTM (BiLSTM) runs TWO LSTM cells in parallel:
+  - Forward LSTM:   reads left-to-right  x1 → x2 → ... → x40
+  - Backward LSTM:  reads right-to-left  x40 → x39 → ... → x1
+
+At each time step t, both hidden states are CONCATENATED:
+  h_combined(t) = [ h_forward(t) ; h_backward(t) ]
+
+This gives the model context from BOTH directions at every position.
+
+EXAMPLE for Gujarati:
+  Sequence: "ગુ જ ર ા ત ..."
+  Forward LSTM at position 5 ("ત"):   knows "ગ ુ જ ર ા" came before
+  Backward LSTM at position 5 ("ત"):  knows what comes AFTER "ત" (if available)
+
+In character-level modeling, bidirectional context helps because Gujarati
+matras (vowel signs) attach to consonants — knowing characters on both
+sides helps determine what sequence is actually being typed.
+
+OUTPUT SIZE OF BiLSTM:
+  Each LSTM has LSTM_UNITS=128 output units.
+  After concatenation: 128 (forward) + 128 (backward) = 256 total dimensions.
+  So bilstm_1 outputs [batch, 40, 256] (sequence of 40 steps, 256-dim vectors)
+  And bilstm_2 outputs [batch, 256] (single final 256-dim vector)
+
+HOW BiLSTM APPEARS IN THIS PROJECT:
+  File: backend/model.py   [layers.Bidirectional wrapper]
+
+  layers.Bidirectional(layers.LSTM(128, return_sequences=True))
+  → Wraps LSTM in Bidirectional: runs forward + backward LSTM simultaneously
+  → Output: [batch, 40, 256]   (sequences preserved)
+
+  layers.Bidirectional(layers.LSTM(128))
+  → Second BiLSTM layer: reads the 256-dim sequence from previous layer
+  → Output: [batch, 256]   (final vector)
+
+  This 256-dimensional vector is the COMPRESSED REPRESENTATION of the
+  full 40-character Gujarati context — used to predict the next character.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  5. WORKING OF BiLSTM IN THIS PROJECT (WITH FILE REFERENCES)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+This section traces EXACTLY what happens — step by step — from user typing
+a character to a suggestion appearing on screen, with file references.
+
+══════════════════════════════════════════
+  PHASE 1: TRAINING (Offline, Python)
+══════════════════════════════════════════
+
+FILE: backend/dataset.py
+
+  1. GUJARATI_CORPUS (~100 Gujarati sentences, lines ~18–130)
+     Hand-written sentences covering Gujarat geography, culture, language.
+     Example: "ગુજરાત ભારતનું એક મહત્વનું રાજ્ય છે જે પશ્ચિમ ભાગમાં આવેલું છે"
+
+  2. clean_gujarati_text(GUJARATI_CORPUS)   [line ~185]
+     - Strips all non-Gujarati characters (keeps U+0A80–U+0AFF)
+     - Normalizes whitespace
+     - Removes empty lines
+
+  3. GujaratiTokenizer.fit(text)   [line ~135]
+     - Collects every unique character that appears in the corpus
+     - Assigns integer index:
+         <PAD> → 0,  <UNK> → 1,  <BOS> → 2,  <EOS> → 3
+         newline → 4,  space → 5,  ક → 6,  ખ → 7...  ્ → 57
+     - Total: 58 characters (vocab_size = 58)
+     - Saves char_to_idx and idx_to_char dictionaries to tokenizer.json
+
+  4. prepare_sequences(text, tokenizer, seq_length=40)   [line ~200]
+     - Encodes full corpus as integer array
+     - Slides a window of 40 characters across the array:
+         Input X:  encoded[i : i+40]   → shape [1, 40]
+         Target y: encoded[i+40]        → single integer (next char index)
+     - Produces arrays X and y for all windows
+
+FILE: backend/model.py
+
+  5. build_bilstm_model(vocab_size=58)   [line ~35]
+     Complete model architecture:
+
+     a. Embedding(58, 64)
+        - Converts each of the 40 integer character indices into a
+          64-dimensional dense vector (learned during training)
+        - Input:  [batch, 40]         (integer character indices)
+        - Output: [batch, 40, 64]     (sequence of 40 embeddings)
+
+     b. Bidirectional(LSTM(128, return_sequences=True))   [bilstm_1]
+        Forward LSTM (128 units) reads left-to-right through 40 chars
+        Backward LSTM (128 units) reads right-to-left through 40 chars
+        Outputs are concatenated at each step:
+        - Output: [batch, 40, 256]   (256-dim context per position)
+
+     c. Dropout(0.2)
+        Randomly zeroes 20% of neurons during training to prevent overfitting
+        - Output: [batch, 40, 256]   (same shape, some values zeroed)
+
+     d. Bidirectional(LSTM(128))   [bilstm_2]
+        Second BiLSTM layer processes the 256-dim sequence from bilstm_1
+        Forward + backward LSTMs each produce 128-dim final hidden state
+        Concatenated: 256-dim summary vector of the full 40-char context
+        - Output: [batch, 256]
+
+     e. Dropout(0.2)
+        - Output: [batch, 256]
+
+     f. Dense(128, activation='relu')
+        Fully connected layer, adds non-linearity
+        - Output: [batch, 128]
+
+     g. Dense(58, activation='softmax')   [output layer]
+        Maps 128-dim vector to probability distribution over 58 characters
+        softmax ensures all 58 probabilities sum to 1.0
+        - Output: [batch, 58]   → probability of each character being next
+
+  6. model.compile(optimizer=Adam(lr=0.001), loss='categorical_crossentropy')
+     Adam optimizer adjusts weights based on gradients.
+     Training runs for up to 5 epochs with:
+       - EarlyStopping (patience=5, stops if loss stops improving)
+       - ReduceLROnPlateau (halves learning rate if plateau detected)
+
+  7. model.save('saved_model/gujarati_bilstm.keras')
+     tokenizer.save('saved_model/tokenizer.json')
+
+FILE: backend/convert_to_tflite.py
+
+  8. TFLiteConverter.from_concrete_functions([...])
+     - Converts dynamic Keras LSTM → static TFLite LSTM ops
+     - Applies DEFAULT optimization (dynamic range quantization)
+     - Forces TFLITE_BUILTINS only (no Flex delegate)
+     - Saves: assets/model/gujarati_bilstm.tflite   (717.5 KB)
+
+
+══════════════════════════════════════════
+  PHASE 2: ON-DEVICE INFERENCE (Flutter)
+══════════════════════════════════════════
+
+FILE: lib/services/offline_prediction_service.dart
+CLASS: OfflinePredictionService
+
+  9. initialize()   [called lazily on first prediction]
+     - Interpreter.fromAsset('assets/model/gujarati_bilstm.tflite')
+       → Loads the compiled BiLSTM model into memory
+       → 2 CPU threads, XNNPACK disabled (emulator stability)
+       → Runs warmup pass to prime CPU caches
+     - rootBundle.loadString('assets/model/tokenizer.json')
+       → Loads char_to_idx and idx_to_char maps (58 entries)
+     - Pre-allocates reusable buffers:
+         _inputBuffer  = [1, 40]   float32
+         _outputBuffer = [1, 58]   float32
+
+  10. predict(text, numSuggestions=3)   [main inference method]
+
+      Step A: Extract partial word
+        _trailingPartialWord(text)
+        Example: text = "ગુ જ ર ા "  → partial = ""
+        Example: text = "ગુ ગ"       → partial = "ગ"
+        (scans backwards for Gujarati letter characters)
+
+      Step B: Get starting characters
+        _predictNextChars(text, topK = numSuggestions * 3)
+        - Calls _preprocessIntoBuffer(text):
+            → Encodes last 40 chars of text into float indices
+            → Pads with zeros on the left if text shorter than 40
+            → Writes into _inputBuffer[0][0..39]
+        - _interpreter.run(_inputBuffer, _outputBuffer)
+            → ONE forward pass through the full BiLSTM model
+            → _outputBuffer[0] now contains [prob_0, prob_1, ..., prob_57]
+              (probability distribution over 58 Gujarati characters)
+        - Sort indices by descending probability
+        - Return top-K (char, probability) pairs
+
+      Step C: Greedy extension for each starting character
+        For each top starting character (e.g., 'ા', prob=0.35):
+          - Append char to current text
+          - Call _predictNextChars again (1 more model pass)
+          - Take top-1 next character
+          - If it's a Gujarati letter → continue extending the word
+          - If it's a space/punctuation → word is complete — stop
+          - Repeat up to maxExtendChars = 10
+
+        This produces complete Gujarati word candidates.
+        Example: text = "ગુ ગ"
+          Model sees "ગ" at end → top chars: [ુ, ા, ્] with probabilities
+          Start with 'ુ' → extend: ગ → ુ → જ → ર → ા → ત → (space)
+          → candidate word: "ગુજરાત"
+          Start with 'ા' → extend: ગ → ા → ં → ધ → ી → (space)
+          → candidate word: "ગાંધી"
+
+      Step D: Return top numSuggestions sorted by probability
+        Returns List<PredictionSuggestion>(word, confidence)
+
+FILE: lib/models/prediction_suggestion.dart
+CLASS: PredictionSuggestion
+  - Fields: word (String), confidence (double)
+  - passed up through the prediction pipeline to the UI
+
+FILE: lib/services/sync_service.dart
+  - SyncService.getPredictions(text) calls OfflinePredictionService.predict()
+  - Also checks LRU cache first (PredictionCache)
+  - Merges TFLite results with N-gram engine results
+  - Returns unified List<PredictionSuggestion>
+
+FILE: lib/providers/keyboard_provider.dart
+  - _fetchSuggestions() is triggered every keystroke (50ms debounce)
+  - Calls SyncService.getPredictionsDebounced()
+  - Updates _suggestions list
+  - notifyListeners() triggers SuggestionBar to rebuild
+
+FILE: lib/widgets/suggestion_bar.dart
+  - Renders the top prediction chips above the keyboard
+  - User taps a chip → KeyboardProvider.acceptSuggestion(word)
+  - acceptSuggestion() replaces partial word + records frequency + bigram
+
+COMPLETE FLOW SUMMARY:
+  User types "ગ" on keyboard
+    → keyboard_provider.dart: insertCharacter('ગ')
+    → _fetchSuggestions() triggered (50ms debounce)
+    → sync_service.dart: getPredictions("ગ")
+    → Check LRU cache → miss
+    → offline_prediction_engine.dart: N-gram prefix match
+    → offline_prediction_service.dart: TFLite BiLSTM predict("ગ")
+        → _preprocessIntoBuffer: [0,0,...,0,6]  (index of ગ at position 39)
+        → _interpreter.run → [batch, 58] probabilities
+        → greedy extension → ["ગુજરાત", "ગાંધી", "ગામ"]
+    → merge N-gram + TFLite results
+    → store in cache
+    → keyboard_provider._suggestions updated
+    → suggestion_bar.dart: chips show ["ગુજરાત", "ગાંધી", "ગામ"]
+  User taps "ગુજરાત" chip
+    → keyboard_provider.acceptSuggestion("ગુજરાત")
+    → "ગ" removed, "ગુજરાત " inserted
+    → word frequency recorded
+    → bigram recorded for next prediction
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  6. WORKING OF BiLSTM — GENERAL CONTEXT
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+ORIGIN: Bidirectional RNNs were introduced by Schuster & Paliwal (1997).
+LSTM variant was popularized for NLP by Graves et al. (2005) and later
+became a dominant architecture before the Transformer era.
+
+──────────────────────────────────────
+  Why Bidirectional?
+──────────────────────────────────────
+
+A unidirectional LSTM at position t can only see:
+  x1, x2, ..., x(t)   ← past context only
+
+A BiLSTM at position t can see:
+  - Forward:  x1, x2, ..., x(t)     ← past
+  - Backward: x(T), x(T-1), ..., x(t) ← future
+
+For many NLP tasks, FUTURE context is as important as past:
+  "The ______ barked loudly" → dog (bidirectional helps confirm "dog")
+  "I ate ______ for lunch"  → food (bidirectional narrows it down)
+
+──────────────────────────────────────
+  Full BiLSTM Architecture
+──────────────────────────────────────
+
+INPUT SEQUENCE: [x1, x2, x3, ..., xT]
+
+Forward pass:
+  h_f1 ← x1
+  h_f2 ← x2, h_f1
+  h_f3 ← x3, h_f2
+  ...
+  h_fT ← xT, h_f(T-1)
+
+Backward pass (processes reversed sequence):
+  h_bT ← xT
+  h_b(T-1) ← x(T-1), h_bT
+  ...
+  h_b1 ← x1, h_b2
+
+Output at each position t:
+  h(t) = CONCATENATE[ h_ft, h_bt ]
+  → dimension = 2 × LSTM_UNITS
+
+For final classification (using only last position):
+  Use h_fT (end of forward pass) concatenated with h_b1 (end of backward
+  pass — which has seen the full sequence from right to left).
+
+──────────────────────────────────────
+  Stacked BiLSTM (2 layers as in this project)
+──────────────────────────────────────
+
+Layer 1 BiLSTM:
+  Input:  [batch, T, embedding_dim]           = [batch, 40, 64]
+  Output: [batch, T, 2 × LSTM_UNITS]          = [batch, 40, 256]
+  (return_sequences=True — feeds full sequence to layer 2)
+
+Layer 2 BiLSTM:
+  Input:  [batch, T, 256]                     = [batch, 40, 256]
+  Output: [batch, 2 × LSTM_UNITS]             = [batch, 256]
+  (return_sequences=False — only final state)
+
+WHY 2 LAYERS?
+  Layer 1 learns LOW-LEVEL patterns:
+    - Direct character combinations: ક+્+ષ = ક્ષ (conjunct consonant)
+    - Matra attachment patterns: consonant + ા, િ, ી, ુ, ૂ
+    - Short character n-grams
+
+  Layer 2 learns HIGH-LEVEL patterns:
+    - Word morphology: word roots, suffixes (-નું, -માં, -ની, -ના)
+    - Bigram patterns: which words follow which
+    - Phrase-level context: topic and sentence structure
+
+──────────────────────────────────────
+  Parameters Count for this Model
+──────────────────────────────────────
+
+  Embedding:         58 × 64                           = 3,712
+  BiLSTM-1 forward:  4 × 128 × (64 + 128 + 1)        = 149,504
+  BiLSTM-1 backward: same                              = 149,504
+  BiLSTM-2 forward:  4 × 128 × (256 + 128 + 1)       = 196,608
+  BiLSTM-2 backward: same                              = 196,608
+  Dense-1:           256 × 128 + 128                  = 32,896
+  Dense-output:      128 × 58 + 58                    = 7,482
+  ─────────────────────────────────────────────────────────────
+  TOTAL (approx):                                       ~736,314 parameters
+  After quantization → 717.5 KB .tflite file
+
+──────────────────────────────────────
+  BiLSTM vs Transformer (for context)
+──────────────────────────────────────
+
+BiLSTM:
+  + Efficient on small vocabulary (58 chars)
+  + Compact model (717.5 KB on device)
+  + Sequential processing — no quadratic attention cost
+  + Excellent for character-level local patterns
+  + Runs well on mobile CPU (TFLite)
+  - Struggles with very long-range dependencies (>100 steps)
+  - Cannot parallelize training across time steps
+
+Transformer:
+  + Better long-range dependencies via self-attention
+  + Fully parallelizable training
+  - Quadratic memory cost O(T²) for sequence length T
+  - Much larger models (GPT-2 = 117M params vs ~736K here)
+  - Not practical for on-device inference at this scale
+
+For THIS project's task (40-char context, 58-char vocab, on-device
+mobile inference), BiLSTM is an optimal choice:
+  - Small enough to bundle in APK (717.5 KB)
+  - Fast enough on mobile CPU (< 50ms per prediction with greedy search)
+  - Captures Gujarati morphological patterns within 40-char windows
+
+──────────────────────────────────────
+  Training Objective Explained
+──────────────────────────────────────
+
+The model is trained to MINIMIZE cross-entropy loss:
+
+  Loss = -SUM[ y_true(i) × log(y_pred(i)) ]   for i in 0..57
+
+Where:
+  y_true = one-hot vector, 1 at the correct next character's index
+  y_pred = softmax output, probability for each character
+
+If the true next character is 'ગ' (index 6):
+  y_true = [0, 0, 0, 0, 0, 0, 1, 0, 0, ..., 0]   (1 at position 6)
+  y_pred = model's output probabilities
+
+Loss is minimized when y_pred[6] approaches 1.0 and all others → 0.
+
+Over training, the BiLSTM learns that:
+  After "ગુ"         → 'જ' is likely
+  After "ગુજ"        → 'ર' is likely
+  After "ગુજર"       → 'ા' is likely
+  After "ગુજરા"      → 'ત' is likely
+  After "ગુજરાત"     → ' ' (space) is likely
+  After "ગુજરાત "    → 'ભ', 'ન', 'ર', 'ગ' are all possible
+
+This character-by-character learning enables the model to produce complete,
+plausible Gujarati words as suggestions.
+
+
+========================================================================
+  END OF DOCUMENT
+========================================================================

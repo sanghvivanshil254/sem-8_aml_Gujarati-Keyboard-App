@@ -1,0 +1,9 @@
+# Gujarati Text Prediction Backend
+# =================================
+# Render deployment configuration
+
+# Build command
+# pip install -r requirements.txt && python model.py
+
+# Start command
+# uvicorn api_server:app --host 0.0.0.0 --port $PORT
