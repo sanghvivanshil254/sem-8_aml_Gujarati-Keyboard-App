@@ -17,23 +17,19 @@ class PickedTrainingFile {
 
 class TrainingFilePickerService {
   Future<PickedTrainingFile?> pickTxtFile() async {
-    final result = await FilePicker.platform.pickFiles(
-      allowMultiple: false,
+    final file = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['txt'],
-      withData: kIsWeb,
     );
+    if (file == null) return null;
 
-    if (result == null || result.files.isEmpty) {
-      return null;
-    }
-
-    final file = result.files.single;
+    final bytes = kIsWeb ? await file.readAsBytes() : null;
+    final size = bytes?.length ?? await file.length() ?? 0;
     return PickedTrainingFile(
       fileName: file.name,
-      sizeBytes: file.size,
+      sizeBytes: size,
       path: file.path,
-      bytes: file.bytes,
+      bytes: bytes,
     );
   }
 }

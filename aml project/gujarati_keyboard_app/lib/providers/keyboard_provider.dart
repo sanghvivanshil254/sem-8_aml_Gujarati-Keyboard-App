@@ -83,7 +83,6 @@ class KeyboardProvider extends ChangeNotifier {
   // Keyboard state
   bool _showNumbers = false;
   int _symbolPage = 0;
-  bool _gujaratiExtended = false;
   bool _showClipboardPanel = false;
   bool _showEmojiPanel = false;
   String? _activeConsonant;
@@ -133,6 +132,18 @@ class KeyboardProvider extends ChangeNotifier {
       textController.addListener(_onTextChanged);
     } else {
       _imeChannel.setMethodCallHandler(_handleIMEMethod);
+      unawaited(
+        _imeChannel
+            .invokeMethod('setImeMetrics', {
+              'portraitDefaultDp': KeyboardMetrics.imeDefaultPortraitDp,
+              'landscapeDefaultDp': KeyboardMetrics.imeDefaultLandscapeDp,
+              'portraitMinDp': KeyboardMetrics.imePortraitNativeMinDp,
+              'landscapeMinDp': KeyboardMetrics.imeLandscapeNativeMinDp,
+              'portraitMaxRatio': KeyboardMetrics.imePortraitNativeMaxRatio,
+              'landscapeMaxRatio': KeyboardMetrics.imeLandscapeNativeMaxRatio,
+            })
+            .catchError((_) {}),
+      );
     }
 
     if (this.enablePredictions) {
@@ -157,18 +168,18 @@ class KeyboardProvider extends ChangeNotifier {
       final savedSuggBar = await _dbService.getPreference(
         'show_suggestion_bar',
       );
-      if (savedSuggBar == '0') _showSuggestionBar = false;
+      if (savedSuggBar != null) _showSuggestionBar = savedSuggBar == '1';
 
       final savedNumRow = await _dbService.getPreference('show_number_row');
-      if (savedNumRow == '1') _showNumberRow = true;
+      if (savedNumRow != null) _showNumberRow = savedNumRow == '1';
 
       final savedArrows = await _dbService.getPreference('show_arrow_keys');
-      if (savedArrows == '1') _showArrowKeys = true;
+      if (savedArrows != null) _showArrowKeys = savedArrows == '1';
 
       final savedToolbar = await _dbService.getPreference(
         'show_action_toolbar',
       );
-      if (savedToolbar == '0') _showActionToolbar = false;
+      if (savedToolbar != null) _showActionToolbar = savedToolbar == '1';
 
       notifyListeners();
     } catch (e) {
@@ -183,7 +194,6 @@ class KeyboardProvider extends ChangeNotifier {
   bool get isLoadingSuggestions => _isLoadingSuggestions;
   bool get showNumbers => _showNumbers;
   int get symbolPage => _symbolPage;
-  bool get gujaratiExtended => _gujaratiExtended;
   bool get showClipboardPanel => _showClipboardPanel;
   bool get showEmojiPanel => _showEmojiPanel;
   String? get activeConsonant => _activeConsonant;
@@ -305,9 +315,18 @@ class KeyboardProvider extends ChangeNotifier {
 
   void deleteCharacter() {
     if (imeMode) {
-      _imeChannel.invokeMethod('deleteBackward');
       if (_imeContextText.isNotEmpty) {
+        final lastGrapheme = _imeContextText.characters.last;
+        _imeChannel.invokeMethod('deleteBackward', {
+          'count': lastGrapheme.runes.length,
+          'inCodePoints': true,
+        });
         _imeContextText = _imeContextText.characters.skipLast(1).toString();
+      } else {
+        _imeChannel.invokeMethod('deleteBackward', {
+          'count': 1,
+          'inCodePoints': true,
+        });
       }
       _fetchSuggestions();
       return;
@@ -346,26 +365,33 @@ class KeyboardProvider extends ChangeNotifier {
 
   void deleteWord() {
     if (imeMode) {
-      // For IME mode, we perform multiple backspaces or ideally use a native delete word method if available.
-      // Since deleteSurroundingText(N, 0) is common, we can approximate it or use multiple calls.
-      // Here we will try to find the last word boundary and delete that many characters.
       final text = _imeContextText;
       if (text.isEmpty) return;
 
-      final words = text.trimRight().split(RegExp(r'\s+'));
-      if (words.isEmpty) {
-        deleteCharacter(); // fallback
+      final trimmedRight = text.trimRight();
+      if (trimmedRight.isEmpty) {
+        _imeChannel.invokeMethod('deleteBackward', {
+          'count': text.runes.length,
+          'inCodePoints': true,
+        });
+        _imeContextText = '';
+        _fetchSuggestions();
         return;
       }
 
-      final lastWord = words.last;
-      final deleteCount = text.length - text.lastIndexOf(lastWord);
-
-      // We use multiple deleteBackward calls for simplicity in this bridge
-      for (int i = 0; i < deleteCount; i++) {
-        _imeChannel.invokeMethod('deleteBackward');
+      // Find start of the last non-whitespace token before trailing spaces.
+      int wordStart = trimmedRight.length;
+      while (wordStart > 0 && !RegExp(r'\s').hasMatch(trimmedRight[wordStart - 1])) {
+        wordStart--;
       }
-      _imeContextText = text.substring(0, text.length - deleteCount);
+      final deleteCodePoints = text.substring(wordStart).runes.length;
+      if (deleteCodePoints <= 0) return;
+
+      _imeChannel.invokeMethod('deleteBackward', {
+        'count': deleteCodePoints,
+        'inCodePoints': true,
+      });
+      _imeContextText = text.substring(0, wordStart);
       _fetchSuggestions();
       return;
     }
@@ -403,7 +429,7 @@ class KeyboardProvider extends ChangeNotifier {
   void insertSpace() {
     if (imeMode) {
       _imeChannel.invokeMethod('insertText', {'text': ' '});
-      _recordLastWordIME();
+      _recordLastWord(_imeContextText);
       _imeContextText += ' ';
       _activeConsonant = null;
       _fetchSuggestions();
@@ -411,7 +437,7 @@ class KeyboardProvider extends ChangeNotifier {
       return;
     }
     insertCharacter(' ');
-    _recordLastWord();
+    _recordLastWord(textController.text);
     _activeConsonant = null;
     notifyListeners();
   }
@@ -429,14 +455,14 @@ class KeyboardProvider extends ChangeNotifier {
   void insertNewline() {
     if (imeMode) {
       _imeChannel.invokeMethod('insertText', {'text': '\n'});
-      _recordLastWordIME();
+      _recordLastWord(_imeContextText);
       _imeContextText += '\n';
       _activeConsonant = null;
       notifyListeners();
       return;
     }
     insertCharacter('\n');
-    _recordLastWord();
+    _recordLastWord(textController.text);
     _activeConsonant = null;
     notifyListeners();
   }
@@ -449,7 +475,14 @@ class KeyboardProvider extends ChangeNotifier {
     final text = textController.text;
     final selection = textController.selection;
 
-    int wordStart = selection.isValid ? selection.start : text.length;
+    final rawStart = selection.isValid
+        ? selection.start.clamp(0, text.length)
+        : text.length;
+    final rawEnd = selection.isValid
+        ? selection.end.clamp(rawStart, text.length)
+        : text.length;
+
+    int wordStart = rawStart;
     while (wordStart > 0 &&
         text[wordStart - 1] != ' ' &&
         text[wordStart - 1] != '\n') {
@@ -457,9 +490,7 @@ class KeyboardProvider extends ChangeNotifier {
     }
 
     final before = text.substring(0, wordStart);
-    final after = text.substring(
-      selection.isValid ? selection.end : text.length,
-    );
+    final after = text.substring(rawEnd);
     final newText = '$before${suggestion.word} $after';
 
     textController.value = TextEditingValue(
@@ -484,15 +515,34 @@ class KeyboardProvider extends ChangeNotifier {
   }
 
   void _acceptSuggestionIME(PredictionSuggestion suggestion) {
-    final words = _imeContextText.split(RegExp(r'\s+'));
-    final lastWord = words.isNotEmpty ? words.last : '';
-    for (int i = 0; i < lastWord.length; i++) {
-      _imeChannel.invokeMethod('deleteBackward');
+    final trailingEmpty =
+        _imeContextText.isEmpty || RegExp(r'\s$').hasMatch(_imeContextText);
+    final words = _imeContextText.trimRight().split(RegExp(r'\s+'));
+    final lastWord = (!trailingEmpty && words.isNotEmpty) ? words.last : '';
+
+    if (lastWord.isNotEmpty) {
+      _imeChannel.invokeMethod('deleteBackward', {
+        'count': lastWord.runes.length,
+        'inCodePoints': true,
+      });
     }
     _imeChannel.invokeMethod('insertText', {'text': '${suggestion.word} '});
-    _imeContextText =
-        '${_imeContextText.substring(0, _imeContextText.length - lastWord.length)}${suggestion.word} ';
+
+    final prefix = _imeContextText.substring(
+      0,
+      _imeContextText.length - lastWord.length,
+    );
+    _imeContextText = '$prefix${suggestion.word} ';
+
     _dbService.recordWordUsage(suggestion.word);
+    _dbService.saveHistory(
+      TypingHistoryEntry(text: suggestion.word, prediction: suggestion.word),
+    );
+    final prevWords = prefix.trim().split(RegExp(r'\s+'));
+    if (prevWords.isNotEmpty && prevWords.last.isNotEmpty) {
+      _offlineEngine.recordBigram(prevWords.last, suggestion.word);
+    }
+
     _activeConsonant = null;
     _fetchSuggestions();
     notifyListeners();
@@ -759,7 +809,6 @@ class KeyboardProvider extends ChangeNotifier {
   void toggleNumbers() {
     if (_showNumbers) {
       _showNumbers = false;
-      _gujaratiExtended = false;
     } else {
       _showNumbers = true;
       _symbolPage = 0;
@@ -769,15 +818,6 @@ class KeyboardProvider extends ChangeNotifier {
 
   void openGujaratiMain() {
     _showNumbers = false;
-    _gujaratiExtended = false;
-    _showClipboardPanel = false;
-    _showEmojiPanel = false;
-    notifyListeners();
-  }
-
-  void toggleGujaratiExtended() {
-    _showNumbers = false;
-    _gujaratiExtended = !_gujaratiExtended;
     _showClipboardPanel = false;
     _showEmojiPanel = false;
     notifyListeners();
@@ -915,7 +955,6 @@ class KeyboardProvider extends ChangeNotifier {
     final merged = <PredictionSuggestion>[];
     final seen = <String>{};
     for (final wf in [...importedMatches, ...localMatches]) {
-      if (wf.word.startsWith('_bg_')) continue;
       if (!seen.add(wf.word)) continue;
       merged.add(
         PredictionSuggestion(
@@ -1028,7 +1067,9 @@ class KeyboardProvider extends ChangeNotifier {
         progress.totalChunks,
         (index) => ImportChunkViewState(
           index: index + 1,
-          fileName: progress.chunkFileNames[index],
+          fileName: index < progress.chunkFileNames.length
+              ? progress.chunkFileNames[index]
+              : progress.currentChunkFileName,
           progress: 0,
           status: index == 0 ? 'તૈયાર' : 'બાકી',
           isActive: index == 0,
@@ -1070,20 +1111,8 @@ class KeyboardProvider extends ChangeNotifier {
 
   // ─── Helpers ─────────────────────────────────────────────────
 
-  void _recordLastWord() {
-    final text = textController.text.trimRight();
-    final words = text.split(RegExp(r'\s+'));
-    if (words.isNotEmpty && words.last.isNotEmpty) {
-      _dbService.recordWordUsage(words.last);
-      if (words.length >= 2) {
-        _offlineEngine.recordBigram(words[words.length - 2], words.last);
-      }
-    }
-  }
-
-  void _recordLastWordIME() {
-    final text = _imeContextText.trimRight();
-    final words = text.split(RegExp(r'\s+'));
+  void _recordLastWord(String rawText) {
+    final words = rawText.trimRight().split(RegExp(r'\s+'));
     if (words.isNotEmpty && words.last.isNotEmpty) {
       _dbService.recordWordUsage(words.last);
       if (words.length >= 2) {

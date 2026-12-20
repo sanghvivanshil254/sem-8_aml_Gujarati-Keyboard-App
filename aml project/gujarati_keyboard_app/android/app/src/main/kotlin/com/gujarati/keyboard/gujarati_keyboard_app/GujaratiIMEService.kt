@@ -47,6 +47,14 @@ class GujaratiIMEService : InputMethodService() {
     private var requestedKeyboardHeightPx: Int = 0
     private var modalTouchBlockingEnabled: Boolean = false
     private var clipboardManager: ClipboardManager? = null
+    private var lastSyncedContext: String = ""
+    // Runtime height bounds synced from Dart's KeyboardMetrics via setImeMetrics
+    private var portraitDefaultDp: Int = KEYBOARD_HEIGHT_DP_PORTRAIT
+    private var landscapeDefaultDp: Int = KEYBOARD_HEIGHT_DP_LANDSCAPE
+    private var portraitMinDp: Int = 240
+    private var landscapeMinDp: Int = 150
+    private var portraitMaxRatio: Float = 0.68f
+    private var landscapeMaxRatio: Float = 0.62f
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -71,6 +79,8 @@ class GujaratiIMEService : InputMethodService() {
 
     companion object {
         private const val CHANNEL = "com.gujarati.keyboard/ime"
+        private const val MAX_RICH_CONTENT_BYTES = 10 * 1024 * 1024
+        private const val MAX_CACHED_RICH_FILES = 10
         // Must mirror lib/keyboard/keyboard_metrics.dart
         // KeyboardMetrics.imeDefaultPortraitDp / imeDefaultLandscapeDp
         private const val KEYBOARD_HEIGHT_DP_PORTRAIT = 430
@@ -79,9 +89,9 @@ class GujaratiIMEService : InputMethodService() {
 
     private fun resolveKeyboardHeightDp(): Int {
         return if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            KEYBOARD_HEIGHT_DP_LANDSCAPE
+            landscapeDefaultDp
         } else {
-            KEYBOARD_HEIGHT_DP_PORTRAIT
+            portraitDefaultDp
         }
     }
 
@@ -93,20 +103,26 @@ class GujaratiIMEService : InputMethodService() {
         return (px / resources.displayMetrics.density).toInt()
     }
 
+    private fun sendKey(keyCode: Int) {
+        currentInputConnection?.sendKeyEvent(
+            android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+        )
+        currentInputConnection?.sendKeyEvent(
+            android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+        )
+    }
+
     private fun clampRequestedKeyboardHeightPx(heightPx: Int): Int {
         val metrics = resources.displayMetrics
         val viewportHeight = metrics.heightPixels
         val isLandscape =
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val maxHeight = if (isLandscape) {
-            // Must mirror KeyboardMetrics.imeLandscapeNativeMaxRatio
-            (viewportHeight * 0.62f).toInt()
+            (viewportHeight * landscapeMaxRatio).toInt()
         } else {
-            // Must mirror KeyboardMetrics.imePortraitNativeMaxRatio
-            (viewportHeight * 0.68f).toInt()
+            (viewportHeight * portraitMaxRatio).toInt()
         }
-        // Must mirror KeyboardMetrics.imeLandscapeNativeMinDp / imePortraitNativeMinDp
-        val minHeight = dpToPx(if (isLandscape) 150 else 240)
+        val minHeight = dpToPx(if (isLandscape) landscapeMinDp else portraitMinDp)
         return heightPx.coerceIn(minHeight, maxHeight)
     }
 
@@ -170,6 +186,15 @@ class GujaratiIMEService : InputMethodService() {
         fallbackText: String,
         result: MethodChannel.Result
     ) {
+        val parsedUri = try { Uri.parse(mediaUrl) } catch (_: Exception) { null }
+        if (parsedUri == null || parsedUri.scheme != "https" || parsedUri.host.isNullOrBlank()) {
+            if (fallbackText.isNotEmpty()) {
+                currentInputConnection?.commitText(fallbackText, 1)
+            }
+            result.success(false)
+            return
+        }
+
         Thread {
             try {
                 val safeExtension = when {
@@ -180,6 +205,12 @@ class GujaratiIMEService : InputMethodService() {
                 }
 
                 val contentDir = File(cacheDir, "ime_shared").apply { mkdirs() }
+                // Prune old cached media files before saving a new one.
+                contentDir.listFiles()
+                    ?.sortedByDescending { it.lastModified() }
+                    ?.drop(MAX_CACHED_RICH_FILES - 1)
+                    ?.forEach { it.delete() }
+
                 val outFile = File(contentDir, "tenor_${System.currentTimeMillis()}.$safeExtension")
                 val connection = URL(mediaUrl).openConnection().apply {
                     connectTimeout = 10000
@@ -188,7 +219,18 @@ class GujaratiIMEService : InputMethodService() {
 
                 connection.getInputStream().use { input ->
                     FileOutputStream(outFile).use { output ->
-                        input.copyTo(output)
+                        val buffer = ByteArray(8192)
+                        var totalBytes = 0
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            totalBytes += read
+                            if (totalBytes > MAX_RICH_CONTENT_BYTES) {
+                                outFile.delete()
+                                throw java.io.IOException("Rich content exceeds size limit")
+                            }
+                            output.write(buffer, 0, read)
+                        }
                     }
                 }
 
@@ -288,6 +330,15 @@ class GujaratiIMEService : InputMethodService() {
                 ).also { ch ->
                     ch.setMethodCallHandler { call, result ->
                         when (call.method) {
+                            "setImeMetrics" -> {
+                                call.argument<Number>("portraitDefaultDp")?.let { portraitDefaultDp = it.toInt() }
+                                call.argument<Number>("landscapeDefaultDp")?.let { landscapeDefaultDp = it.toInt() }
+                                call.argument<Number>("portraitMinDp")?.let { portraitMinDp = it.toInt() }
+                                call.argument<Number>("landscapeMinDp")?.let { landscapeMinDp = it.toInt() }
+                                call.argument<Number>("portraitMaxRatio")?.let { portraitMaxRatio = it.toFloat() }
+                                call.argument<Number>("landscapeMaxRatio")?.let { landscapeMaxRatio = it.toFloat() }
+                                result.success(null)
+                            }
                             "setRequestedHeight" -> {
                                 val heightDp = call.argument<Double>("heightDp")
                                 if (heightDp != null) {
@@ -306,27 +357,21 @@ class GujaratiIMEService : InputMethodService() {
                             }
                             "insertText" -> {
                                 val text = call.argument<String>("text") ?: ""
-                                when (text) {
-                                    "\n" -> {
-                                        currentInputConnection?.sendKeyEvent(
-                                            android.view.KeyEvent(
-                                                android.view.KeyEvent.ACTION_DOWN,
-                                                android.view.KeyEvent.KEYCODE_ENTER
-                                            )
-                                        )
-                                        currentInputConnection?.sendKeyEvent(
-                                            android.view.KeyEvent(
-                                                android.view.KeyEvent.ACTION_UP,
-                                                android.view.KeyEvent.KEYCODE_ENTER
-                                            )
-                                        )
-                                    }
-                                    else -> currentInputConnection?.commitText(text, 1)
+                                if (text == "\n") {
+                                    sendKey(android.view.KeyEvent.KEYCODE_ENTER)
+                                } else {
+                                    currentInputConnection?.commitText(text, 1)
                                 }
                                 result.success(null)
                             }
                             "deleteBackward" -> {
-                                currentInputConnection?.deleteSurroundingText(1, 0)
+                                val count = (call.argument<Int>("count") ?: 1).coerceAtLeast(1)
+                                val inCodePoints = call.argument<Boolean>("inCodePoints") == true
+                                if (inCodePoints) {
+                                    currentInputConnection?.deleteSurroundingTextInCodePoints(count, 0)
+                                } else {
+                                    currentInputConnection?.deleteSurroundingText(count, 0)
+                                }
                                 result.success(null)
                             }
                             "deleteForward" -> {
@@ -380,63 +425,19 @@ class GujaratiIMEService : InputMethodService() {
                                 result.success(null)
                             }
                             "moveCursorLeft" -> {
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_DOWN,
-                                        android.view.KeyEvent.KEYCODE_DPAD_LEFT
-                                    )
-                                )
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_UP,
-                                        android.view.KeyEvent.KEYCODE_DPAD_LEFT
-                                    )
-                                )
+                                sendKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
                                 result.success(null)
                             }
                             "moveCursorRight" -> {
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_DOWN,
-                                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT
-                                    )
-                                )
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_UP,
-                                        android.view.KeyEvent.KEYCODE_DPAD_RIGHT
-                                    )
-                                )
+                                sendKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
                                 result.success(null)
                             }
                             "moveCursorUp" -> {
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_DOWN,
-                                        android.view.KeyEvent.KEYCODE_DPAD_UP
-                                    )
-                                )
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_UP,
-                                        android.view.KeyEvent.KEYCODE_DPAD_UP
-                                    )
-                                )
+                                sendKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
                                 result.success(null)
                             }
                             "moveCursorDown" -> {
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_DOWN,
-                                        android.view.KeyEvent.KEYCODE_DPAD_DOWN
-                                    )
-                                )
-                                currentInputConnection?.sendKeyEvent(
-                                    android.view.KeyEvent(
-                                        android.view.KeyEvent.ACTION_UP,
-                                        android.view.KeyEvent.KEYCODE_DPAD_DOWN
-                                    )
-                                )
+                                sendKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
                                 result.success(null)
                             }
                             "moveCursorByDelta" -> {
@@ -445,19 +446,7 @@ class GujaratiIMEService : InputMethodService() {
                                     android.view.KeyEvent.KEYCODE_DPAD_RIGHT
                                 else
                                     android.view.KeyEvent.KEYCODE_DPAD_LEFT
-                                val steps = kotlin.math.abs(delta)
-                                for (i in 0 until steps) {
-                                    currentInputConnection?.sendKeyEvent(
-                                        android.view.KeyEvent(
-                                            android.view.KeyEvent.ACTION_DOWN, keyCode
-                                        )
-                                    )
-                                    currentInputConnection?.sendKeyEvent(
-                                        android.view.KeyEvent(
-                                            android.view.KeyEvent.ACTION_UP, keyCode
-                                        )
-                                    )
-                                }
+                                repeat(kotlin.math.abs(delta)) { sendKey(keyCode) }
                                 result.success(null)
                             }
                             "setModalTouchBlocking" -> {
@@ -613,11 +602,34 @@ class GujaratiIMEService : InputMethodService() {
         val textBefore = currentInputConnection
             ?.getTextBeforeCursor(200, 0)
             ?.toString() ?: ""
+        lastSyncedContext = textBefore
         try {
             methodChannel?.invokeMethod("updateContext", textBefore)
             dispatchClipboardText()
         } catch (e: Exception) {
             android.util.Log.e("GujaratiIME", "Failed to update context", e)
+        }
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(
+            oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
+        )
+        val textBefore = currentInputConnection
+            ?.getTextBeforeCursor(200, 0)
+            ?.toString() ?: ""
+        if (textBefore != lastSyncedContext) {
+            lastSyncedContext = textBefore
+            try {
+                methodChannel?.invokeMethod("updateContext", textBefore)
+            } catch (_: Exception) {}
         }
     }
 

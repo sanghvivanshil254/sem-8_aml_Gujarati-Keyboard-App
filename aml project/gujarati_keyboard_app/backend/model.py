@@ -128,8 +128,9 @@ def generate_next_chars(
         x = np.array([encoded], dtype=np.int32)
         preds = model.predict(x, verbose=0)[0]
 
-        # Temperature sampling
+        # Numerically stable temperature sampling
         preds = np.log(preds + 1e-8) / temperature
+        preds -= np.max(preds)
         preds = np.exp(preds) / np.sum(np.exp(preds))
         next_idx = np.random.choice(len(preds), p=preds)
         next_char = tokenizer.idx_to_char.get(next_idx, "")
@@ -171,9 +172,10 @@ def predict_next_words(
             x = np.array([encoded], dtype=np.int32)
             preds = model.predict(x, verbose=0)[0]
 
-            # Temperature sampling for diversity
+            # Numerically stable temperature sampling for diversity
             t = temperature + (attempts * 0.05)
             preds = np.log(preds + 1e-8) / t
+            preds -= np.max(preds)
             preds = np.exp(preds) / np.sum(np.exp(preds))
             next_idx = np.random.choice(len(preds), p=preds)
             next_char = tokenizer.idx_to_char.get(next_idx, "")

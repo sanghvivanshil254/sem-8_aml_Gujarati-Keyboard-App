@@ -377,8 +377,8 @@ void showKeyboardSettings(BuildContext context) {
     useRootNavigator: true,
     backgroundColor: Colors.transparent,
     isScrollControlled: true,
-    isDismissible: false,
-    enableDrag: false,
+    isDismissible: true,
+    enableDrag: true,
     barrierColor: const Color(0x99000000),
     builder: (_) => const KeyboardSettingsDialog(),
   ).whenComplete(() {

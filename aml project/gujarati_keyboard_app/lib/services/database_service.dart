@@ -110,8 +110,15 @@ class DatabaseService {
   // NOT static – each provider/engine gets its own DB connection to avoid
   // cross-engine sharing (IME engine vs main app engine).
   Database? _database;
+  final DatabaseFactory? _factoryOverride;
+  final String? _dbPathOverride;
   static const String _dbName = 'gujarati_keyboard.db';
   static const int _dbVersion = 4;
+  static const int maxClipboardUnpinnedEntries = 100;
+
+  DatabaseService({DatabaseFactory? factory, String? dbPath})
+    : _factoryOverride = factory,
+      _dbPathOverride = dbPath;
 
   /// Get or create the database instance.
   Future<Database> get database async {
@@ -121,18 +128,27 @@ class DatabaseService {
   }
 
   Future<Database> _initDatabase() async {
-    final dbPath = await databaseFactory.getDatabasesPath();
-    final path = join(dbPath, _dbName);
+    final factory = _factoryOverride ?? databaseFactory;
+    final path =
+        _dbPathOverride ?? join(await factory.getDatabasesPath(), _dbName);
 
-    return databaseFactory.openDatabase(
+    return factory.openDatabase(
       path,
       options: OpenDatabaseOptions(
         version: _dbVersion,
+        onConfigure: _onConfigure,
         onCreate: _onCreate,
         onUpgrade: _onUpgrade,
-        onOpen: _onOpen,
       ),
     );
+  }
+
+  Future<void> _onConfigure(Database db) async {
+    // WAL + busy_timeout prevent SQLITE_BUSY when main app and IME write concurrently.
+    try {
+      await db.rawQuery('PRAGMA journal_mode=WAL');
+      await db.rawQuery('PRAGMA busy_timeout=3000');
+    } catch (_) {}
   }
 
   Future<bool> _tableExists(Database db, String tableName) async {
@@ -207,17 +223,9 @@ class DatabaseService {
     if (oldVersion < 2) {
       await _ensureClipboardHistorySchema(db);
     }
-    if (oldVersion < 3) {
-      await _ensureTrainingImportsSchema(db);
-    }
     if (oldVersion < 4) {
       await _ensureTrainingImportsSchema(db);
     }
-  }
-
-  Future<void> _onOpen(Database db) async {
-    await _ensureClipboardHistorySchema(db);
-    await _ensureTrainingImportsSchema(db);
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -319,26 +327,14 @@ class DatabaseService {
 
   /// Increment a frequency row for an exact stored key.
   Future<void> incrementFrequencyKey(String key) async {
-    if (key.trim().isEmpty) return;
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return;
     final db = await database;
-    final existing = await db.query(
-      'word_frequency',
-      where: 'word = ?',
-      whereArgs: [key.trim()],
+    await db.rawInsert(
+      'INSERT INTO word_frequency(word, frequency, last_used) VALUES(?, 1, ?) '
+      'ON CONFLICT(word) DO UPDATE SET frequency = frequency + 1, last_used = excluded.last_used',
+      [trimmed, DateTime.now().toIso8601String()],
     );
-
-    if (existing.isEmpty) {
-      await db.insert('word_frequency', {
-        'word': key.trim(),
-        'frequency': 1,
-        'last_used': DateTime.now().toIso8601String(),
-      });
-    } else {
-      await db.rawUpdate(
-        'UPDATE word_frequency SET frequency = frequency + 1, last_used = ? WHERE word = ?',
-        [DateTime.now().toIso8601String(), key.trim()],
-      );
-    }
   }
 
   /// Batch increment exact stored keys in a single transaction.
@@ -363,11 +359,12 @@ class DatabaseService {
     });
   }
 
-  /// Get top frequent words (for enhancing predictions).
+  /// Get top frequent user words (excludes internal `_bg_`/`_tdw_`/`_tdbg_` keys).
   Future<List<WordFrequency>> getTopWords({int limit = 20}) async {
     final db = await database;
     final maps = await db.query(
       'word_frequency',
+      where: r"word NOT LIKE '\_%' ESCAPE '\'",
       orderBy: 'frequency DESC',
       limit: limit,
     );
@@ -385,13 +382,18 @@ class DatabaseService {
   Future<List<WordFrequency>> getWordsWithPrefix(
     String prefix, {
     int limit = 5,
+    bool excludeInternal = true,
   }) async {
-    if (prefix.trim().isEmpty) return [];
+    final trimmed = prefix.trim();
+    if (trimmed.isEmpty) return [];
     final db = await database;
+    final where = excludeInternal
+        ? r"word NOT LIKE '\_%' ESCAPE '\' AND substr(word, 1, ?) = ?"
+        : 'substr(word, 1, ?) = ?';
     final maps = await db.query(
       'word_frequency',
-      where: 'substr(word, 1, ?) = ?',
-      whereArgs: [prefix.trim().length, prefix.trim()],
+      where: where,
+      whereArgs: [trimmed.length, trimmed],
       orderBy: 'frequency DESC',
       limit: limit,
     );
@@ -482,34 +484,46 @@ class DatabaseService {
 
   // ─── Clipboard History ───────────────────────────────────────
 
-  /// Save text to clipboard history.
+  /// Save text to clipboard history atomically and prune old unpinned items.
   Future<int> saveClipboardEntry(String text) async {
-    if (text.trim().isEmpty) return -1;
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return -1;
     final db = await database;
+    final now = DateTime.now().toIso8601String();
 
-    // Avoid duplicates: check if same text exists recently
-    final existing = await db.query(
-      'clipboard_history',
-      where: 'text = ?',
-      whereArgs: [text],
-      limit: 1,
-    );
-
-    if (existing.isNotEmpty) {
-      // Update timestamp of existing entry
-      final id = existing.first['id'] as int;
-      await db.update(
+    return db.transaction((txn) async {
+      final existing = await txn.query(
         'clipboard_history',
-        {'timestamp': DateTime.now().toIso8601String()},
-        where: 'id = ?',
-        whereArgs: [id],
+        columns: ['id'],
+        where: 'text = ?',
+        whereArgs: [trimmed],
+        limit: 1,
+      );
+
+      final int id;
+      if (existing.isNotEmpty) {
+        id = existing.first['id'] as int;
+        await txn.update(
+          'clipboard_history',
+          {'timestamp': now},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      } else {
+        id = await txn.insert('clipboard_history', {
+          'text': trimmed,
+          'timestamp': now,
+        });
+      }
+
+      // Keep unpinned clipboard history bounded.
+      await txn.rawDelete(
+        'DELETE FROM clipboard_history WHERE is_pinned = 0 AND id NOT IN ('
+        'SELECT id FROM clipboard_history WHERE is_pinned = 0 ORDER BY timestamp DESC LIMIT ?'
+        ')',
+        [maxClipboardUnpinnedEntries],
       );
       return id;
-    }
-
-    return db.insert('clipboard_history', {
-      'text': text,
-      'timestamp': DateTime.now().toIso8601String(),
     });
   }
 
@@ -622,6 +636,18 @@ class DatabaseService {
     );
 
     return maps.map((m) => TrainingImportEntry.fromMap(m)).toList();
+  }
+
+  /// Get all training import IDs, newest first (for streaming rebuilds).
+  Future<List<int>> getTrainingImportIds({int limit = 1000}) async {
+    final db = await database;
+    final maps = await db.query(
+      'training_imports',
+      columns: ['id'],
+      orderBy: 'imported_at DESC',
+      limit: limit,
+    );
+    return maps.map((m) => m['id'] as int).toList(growable: false);
   }
 
   /// Get a single training import record by ID.

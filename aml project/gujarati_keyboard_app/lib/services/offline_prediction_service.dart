@@ -1,7 +1,8 @@
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:tflite_flutter/tflite_flutter.dart';
+import 'package:flutter_litert/flutter_litert.dart';
 import '../models/prediction_suggestion.dart';
 
 class OfflinePredictionService {
@@ -9,10 +10,15 @@ class OfflinePredictionService {
   static const String modelPath = 'assets/model/gujarati_bilstm.tflite';
   static const String tokenizerPath = 'assets/model/tokenizer.json';
 
-  // XNNPACK is fast on physical ARM devices, but it is unstable with the
-  // current TFLite binary/model combination on the Android x86_64 emulator.
-  // Keep it disabled here so debug sessions do not crash in JNI.
-  static const bool _enableXnnpackDelegate = false;
+  // XNNPACK is fast on physical ARM devices, but unstable on x86_64 emulators.
+  // Enable it only on ARM / ARM64 ABIs.
+  static bool get _enableXnnpackDelegate {
+    if (kIsWeb) return false;
+    final abi = Abi.current();
+    return abi == Abi.androidArm64 ||
+        abi == Abi.androidArm ||
+        abi == Abi.iosArm64;
+  }
 
   // Singleton interpreter — created once, reused for lifetime
   Interpreter? _interpreter;
@@ -89,12 +95,22 @@ class OfflinePredictionService {
     } catch (_) {}
   }
 
+  static final RegExp _allowedCharsRegex = RegExp(
+    r'[^\u0A80-\u0AFF\s।,.!?૦-૯0-9]',
+  );
+  static final RegExp _multiSpaceRegex = RegExp(r'[ \t]+');
+  static const Set<String> _specialTokens = {
+    '<PAD>',
+    '<UNK>',
+    '<BOS>',
+    '<EOS>',
+  };
+
   /// Clean text similar to Python implementation
   String _cleanText(String text) {
-    final regex = RegExp(r'[^\u0A80-\u0AFF\s।,.!?૦-૯0-9]');
-    String cleaned = text.replaceAll(regex, '');
-    cleaned = cleaned.replaceAll(RegExp(r'[ \t]+'), ' ');
-    return cleaned;
+    return text
+        .replaceAll(_allowedCharsRegex, '')
+        .replaceAll(_multiSpaceRegex, ' ');
   }
 
   /// Tokenize into pre-allocated buffer (zero-copy, no allocation).
@@ -126,7 +142,22 @@ class OfflinePredictionService {
       _interpreter!.run(_inputBuffer, _outputBuffer);
 
       final probs = _outputBuffer[0];
-      // Efficient partial sort for top-K
+      if (topK == 1) {
+        // Single-pass argmax avoids allocating and sorting the full vocab list.
+        int bestIdx = -1;
+        double bestProb = -1;
+        for (int i = 0; i < _vocabSize; i++) {
+          final char = _idxToChar[i];
+          if (char != null &&
+              !_specialTokens.contains(char) &&
+              probs[i] > bestProb) {
+            bestProb = probs[i];
+            bestIdx = i;
+          }
+        }
+        return bestIdx >= 0 ? [MapEntry(_idxToChar[bestIdx]!, bestProb)] : [];
+      }
+
       final indices = List.generate(_vocabSize, (i) => i);
       indices.sort((a, b) => probs[b].compareTo(probs[a]));
 
@@ -134,8 +165,7 @@ class OfflinePredictionService {
       for (int i = 0; i < indices.length && results.length < topK; i++) {
         final idx = indices[i];
         final char = _idxToChar[idx];
-        if (char != null &&
-            !const {'<PAD>', '<UNK>', '<BOS>', '<EOS>'}.contains(char)) {
+        if (char != null && !_specialTokens.contains(char)) {
           results.add(MapEntry(char, probs[idx]));
         }
       }

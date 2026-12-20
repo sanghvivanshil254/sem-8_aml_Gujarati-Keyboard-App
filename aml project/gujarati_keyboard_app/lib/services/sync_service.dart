@@ -11,14 +11,38 @@ import 'offline_prediction_engine.dart';
 import 'offline_prediction_service.dart';
 import 'prediction_cache.dart';
 
+bool _hasGujaratiChar(String word) {
+  for (final code in word.runes) {
+    if (code >= 0x0A80 && code <= 0x0AFF) return true;
+  }
+  return false;
+}
+
+({int wordCount, Map<String, int> frequencies}) _buildTrainingFrequencyMap(
+  String text,
+) {
+  final words = text
+      .split(RegExp(r'\s+'))
+      .where((w) => w.isNotEmpty && _hasGujaratiChar(w))
+      .toList(growable: false);
+  final frequencies = <String, int>{};
+  for (int i = 0; i < words.length; i++) {
+    frequencies.update('_tdw_${words[i]}', (c) => c + 1, ifAbsent: () => 1);
+    if (i < words.length - 1) {
+      final bigramKey =
+          '${OfflinePredictionEngine.trainingBigramPrefix}${words[i]}_${words[i + 1]}';
+      frequencies.update(bigramKey, (c) => c + 1, ifAbsent: () => 1);
+    }
+  }
+  return (wordCount: words.length, frequencies: frequencies);
+}
+
 class SyncService {
-  static const String _trainingWordPrefix = '_tdw_';
   final DatabaseService _dbService;
   final OfflinePredictionEngine _offlineEngine;
   final OfflinePredictionService _mlService;
   final PredictionCache _cache = PredictionCache(maxSize: 256);
   Future<void>? _mlInitFuture;
-  bool _mlInitRequested = false;
 
   SyncService({
     required DatabaseService dbService,
@@ -56,39 +80,39 @@ class SyncService {
       text,
       count: numSuggestions,
     );
-    if (offlineWords.isNotEmpty) {
-      final results = offlineWords
-          .map((w) => PredictionSuggestion(word: w, confidence: 0.5))
-          .toList();
-      _cache.put(cacheKey, results, ttlSeconds: 300);
-      return results;
-    }
 
-    // 2. TFLite BiLSTM model as fallback
+    // 2. Warm up TFLite BiLSTM lazily and include completions for partial words.
     if (!_mlService.isReady) {
-      // Lazy initialize the model only when n-gram suggestions are insufficient.
       unawaited(_ensureMlInitialized());
     }
 
-    if (_mlService.isReady) {
+    final merged = <PredictionSuggestion>[];
+    final seen = <String>{};
+    if (_mlService.isReady && !text.endsWith(' ')) {
       try {
         final mlResults = await _mlService.predict(
           text,
           numSuggestions: numSuggestions,
         );
-        if (mlResults.isNotEmpty) {
-          _cache.put(cacheKey, mlResults, ttlSeconds: 300);
-          return mlResults;
+        for (final s in mlResults) {
+          if (seen.add(s.word)) merged.add(s);
         }
       } catch (e) {
         debugPrint('ML prediction failed: $e');
       }
     }
 
-    // 3. Final fallback - return n-gram results or empty
-    return offlineWords
-        .map((w) => PredictionSuggestion(word: w, confidence: 0.4))
-        .toList();
+    for (final w in offlineWords) {
+      if (seen.add(w)) {
+        merged.add(PredictionSuggestion(word: w, confidence: 0.5));
+      }
+    }
+
+    final results = merged.take(numSuggestions).toList();
+    if (results.isNotEmpty) {
+      _cache.put(cacheKey, results, ttlSeconds: 300);
+    }
+    return results;
   }
 
   Future<void> _ensureMlInitialized() {
@@ -99,7 +123,6 @@ class SyncService {
       return _mlInitFuture!;
     }
 
-    _mlInitRequested = true;
     _mlInitFuture = _mlService.initialize().whenComplete(() {
       // Keep this nullable so we can retry if initialization failed.
       if (!_mlService.isReady) {
@@ -129,71 +152,52 @@ class SyncService {
     });
   }
 
-  /// Import text and learn words from it.
+  void clearCache() => _cache.clear();
+
+  /// Import text and learn words from it in a single DB transaction.
   Future<int> importTextForLearning(String text) async {
     final words = text
         .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty && _isGujaratiWord(w))
+        .where((w) => w.isNotEmpty && _hasGujaratiChar(w))
         .toList();
+    if (words.isEmpty) return 0;
 
-    int imported = 0;
-    // Record each word
-    for (final word in words) {
-      await _dbService.recordWordUsage(word);
-      imported++;
+    final frequencies = <String, int>{};
+    for (int i = 0; i < words.length; i++) {
+      frequencies.update(words[i], (c) => c + 1, ifAbsent: () => 1);
+      if (i < words.length - 1) {
+        final bigramKey = '_bg_${words[i]}_${words[i + 1]}';
+        frequencies.update(bigramKey, (c) => c + 1, ifAbsent: () => 1);
+      }
     }
+    await _dbService.incrementFrequencyKeys(frequencies);
+    _cache.clear();
 
-    // Record bigrams (word pairs)
-    for (int i = 0; i < words.length - 1; i++) {
-      await _offlineEngine.recordBigram(words[i], words[i + 1]);
-    }
-
-    debugPrint('Imported $imported words from text');
-    return imported;
+    debugPrint('Imported ${words.length} words from text');
+    return words.length;
   }
 
   /// Import saved training text using isolated prefixes so it can be rebuilt.
   Future<int> importTrainingTextForLearning(String text) async {
-    final words = text
-        .split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty && _isGujaratiWord(w))
-        .toList();
+    final parsed = text.length > 50000
+        ? await compute(_buildTrainingFrequencyMap, text)
+        : _buildTrainingFrequencyMap(text);
 
-    if (words.isEmpty) {
+    if (parsed.wordCount == 0) {
       return 0;
     }
 
-    final frequencies = <String, int>{};
-    for (final word in words) {
-      final key = '$_trainingWordPrefix$word';
-      frequencies.update(key, (count) => count + 1, ifAbsent: () => 1);
-    }
+    await _dbService.incrementFrequencyKeys(parsed.frequencies);
+    _cache.clear();
 
-    for (int index = 0; index < words.length - 1; index++) {
-      final bigramKey =
-          '${OfflinePredictionEngine.trainingBigramPrefix}${words[index]}_${words[index + 1]}';
-      frequencies.update(bigramKey, (count) => count + 1, ifAbsent: () => 1);
-    }
-
-    await _dbService.incrementFrequencyKeys(frequencies);
-
-    debugPrint('Imported ${words.length} training words from saved text');
-    return words.length;
-  }
-
-  bool _isGujaratiWord(String word) {
-    if (word.isEmpty) return false;
-    // Check if at least one character is in Gujarati Unicode range
-    for (final code in word.runes) {
-      if (code >= 0x0A80 && code <= 0x0AFF) return true;
-    }
-    return false;
+    debugPrint('Imported ${parsed.wordCount} training words from saved text');
+    return parsed.wordCount;
   }
 
   void dispose() {
     _debounceTimer?.cancel();
     _cache.clear();
-    if (_mlInitRequested && !_mlService.isReady) {
+    if (!_mlService.isReady) {
       _mlInitFuture = null;
     }
   }

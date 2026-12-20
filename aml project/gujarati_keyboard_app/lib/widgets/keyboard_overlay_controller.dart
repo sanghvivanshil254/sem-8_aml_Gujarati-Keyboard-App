@@ -160,17 +160,6 @@ class KeyboardOverlayState extends State<KeyboardOverlay>
   }
 }
 
-/// Mixin for custom keyboard panels to communicate with input
-mixin KeyboardCustomPanelMixin<T> {
-  /// Notifier to sync keyboard output with input field
-  ValueNotifier<T> get notifier;
-
-  /// Update the notifier value
-  void updateValue(T value) {
-    notifier.value = value;
-  }
-}
-
 /// Custom input widget that displays keyboard overlay when focused
 class GujaratiCustomInput extends StatefulWidget {
   final FocusNode focusNode;

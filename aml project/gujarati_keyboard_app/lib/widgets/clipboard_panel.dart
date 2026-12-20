@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../providers/keyboard_provider.dart';
 import '../services/database_service.dart';
@@ -90,18 +89,9 @@ class _ClipboardPanelState extends State<ClipboardPanel> {
     }
   }
 
-  Future<void> _pasteEntry(String text) async {
-    // Insert the entry text into the editor via provider
-    if (_provider.imeMode) {
-      try {
-        final channel = const MethodChannel('com.gujarati.keyboard/ime');
-        await channel.invokeMethod('insertText', {'text': text});
-      } catch (e) {
-        debugPrint('ClipboardPanel: IME paste error $e');
-      }
-    } else {
-      _provider.insertCharacter(text);
-    }
+  void _pasteEntry(String text) {
+    // Route through provider so IME context text and suggestions stay in sync.
+    _provider.insertCharacter(text);
     // Don't close clipboard panel – user must press "<" to close
   }
 

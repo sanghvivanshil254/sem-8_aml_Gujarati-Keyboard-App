@@ -25,15 +25,12 @@ const Color _kActiveNavBg = Color(0xFF636366);
 const Color _kReturnBg = Color(0xFF0A84FF);
 const Color _kSpaceBg = Color(0xFF636366);
 
-const String _kSettingsKey = '⚙';
 const String _kPunctKey = '!?';
-const String _kEmojiKey = '😊';
 const String _kSymbolsKey = '123';
 const String _kGujaratiKey = 'અ';
 const String _kSymRoute1 = '{&=';
 const String _kSymRoute2 = '€¥\$';
 const String _kSymRoute3 = '૧૨૩';
-const String _kClipboardKey = '📋';
 const String _kHideKeyboardKey = '⌨↓';
 
 class GujaratiKeyboard extends StatelessWidget {
@@ -90,7 +87,9 @@ class GujaratiKeyboard extends StatelessWidget {
                           !inPanel &&
                           !compactLandscape)
                         const SuggestionBar(),
-                      if (!inPanel && !compactLandscape)
+                      if (provider.showActionToolbar &&
+                          !inPanel &&
+                          !compactLandscape)
                         _buildToolbar(
                           context,
                           provider,
@@ -378,6 +377,7 @@ class GujaratiKeyboard extends StatelessWidget {
     }
 
     final rows = <List>[
+      if (provider.showNumberRow) GujaratiLayout.numberRow,
       firstRow,
       GujaratiLayout.mainRow2,
       GujaratiLayout.mainRow3,
@@ -524,30 +524,6 @@ class GujaratiKeyboard extends StatelessWidget {
     KeyboardProvider provider,
     bool compactLandscape,
   ) {
-    if (label == _kSettingsKey) {
-      return Icon(
-        Icons.settings_outlined,
-        color: Colors.white,
-        size: compactLandscape ? 19 : 20,
-      );
-    }
-
-    if (label == _kEmojiKey) {
-      return Icon(
-        Icons.emoji_emotions_outlined,
-        color: Colors.white,
-        size: compactLandscape ? 19 : 20,
-      );
-    }
-
-    if (label == _kClipboardKey) {
-      return Icon(
-        Icons.content_paste_rounded,
-        color: provider.showClipboardPanel ? Colors.white : Colors.white70,
-        size: compactLandscape ? 19 : 20,
-      );
-    }
-
     if (label == _kHideKeyboardKey) {
       return Icon(
         Icons.keyboard_hide_outlined,
@@ -643,21 +619,9 @@ class GujaratiKeyboard extends StatelessWidget {
 
     final label = key.text ?? '';
 
-    // Settings, punctuation cycle, hide keyboard -> function key color
-    if (label == _kSettingsKey ||
-        label == _kPunctKey ||
-        label == _kHideKeyboardKey) {
+    // Punctuation cycle & hide keyboard -> function key color
+    if (label == _kPunctKey || label == _kHideKeyboardKey) {
       return _kFuncKeyBg;
-    }
-
-    // Emoji key highlights when panel is active
-    if (label == _kEmojiKey) {
-      return provider.showEmojiPanel ? _kActiveNavBg : _kFuncKeyBg;
-    }
-
-    // Clipboard key
-    if (label == _kClipboardKey) {
-      return provider.showClipboardPanel ? _kActiveNavBg : _kFuncKeyBg;
     }
 
     // Navigation / route keys -> highlight active, else function color
@@ -732,12 +696,7 @@ class GujaratiKeyboard extends StatelessWidget {
       return;
     }
 
-    if (label == _kSettingsKey) {
-      showKeyboardSettings(context);
-      return;
-    }
-
-    if (label == _kSymbolsKey) {
+    if (label == _kSymbolsKey || label == _kSymRoute1) {
       provider.openSymbolsPage(0);
       provider.clearActiveConsonant();
       return;
@@ -749,31 +708,9 @@ class GujaratiKeyboard extends StatelessWidget {
       return;
     }
 
-    if (label == _kSymRoute1) {
-      provider.openSymbolsPage(0);
+    if (label == _kSymRoute2 || label == _kSymRoute3) {
+      provider.openSymbolsPage(label == _kSymRoute2 ? 1 : 2);
       provider.clearActiveConsonant();
-      return;
-    }
-
-    if (label == _kSymRoute2) {
-      provider.openSymbolsPage(1);
-      provider.clearActiveConsonant();
-      return;
-    }
-
-    if (label == _kSymRoute3) {
-      provider.openSymbolsPage(2);
-      provider.clearActiveConsonant();
-      return;
-    }
-
-    if (label == _kEmojiKey) {
-      provider.toggleEmojiPanel();
-      return;
-    }
-
-    if (label == _kClipboardKey) {
-      provider.toggleClipboardPanel();
       return;
     }
 

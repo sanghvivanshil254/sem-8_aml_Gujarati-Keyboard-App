@@ -70,11 +70,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS – allow Flutter app to connect from any origin
+# CORS – allow Flutter app to connect without unsafe credentials+wildcard combination
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -146,9 +146,10 @@ def _predict_with_model(seed_text: str, num_suggestions: int = 3,
             x = np.array([encoded], dtype=np.int32)
             preds = model.predict(x, verbose=0)[0]
 
-            # Temperature sampling
+            # Numerically stable temperature sampling
             t = temperature + (attempt * 0.05)
             log_preds = np.log(preds + 1e-8) / t
+            log_preds -= np.max(log_preds)
             exp_preds = np.exp(log_preds)
             preds_normalized = exp_preds / np.sum(exp_preds)
 
@@ -266,6 +267,7 @@ async def generate_text(request: GenerateRequest):
         preds = model.predict(x, verbose=0)[0]
 
         log_preds = np.log(preds + 1e-8) / request.temperature
+        log_preds -= np.max(log_preds)
         exp_preds = np.exp(log_preds)
         preds_norm = exp_preds / np.sum(exp_preds)
 

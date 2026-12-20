@@ -60,58 +60,6 @@ class GujaratiLayout {
 
   static const List<String> mainRow5 = ['સ', 'હ', 'ળ', 'ક્ષ', 'ત્ર', 'જ્ઞ'];
 
-  /// Gujarati extended page top row (matras/signs/specials).
-  static const List<String> vowelExtendedRow = [
-    'ાં',
-    'િ',
-    'ી',
-    'ુ',
-    'ૂ',
-    'ૃ',
-    'ે',
-    'ૈ',
-    'ો',
-    'ૌ',
-  ];
-
-  static const List<String> consonantExtRow1 = [
-    'ઌ',
-    'ૡ',
-    'ૠ',
-    'ઽ',
-    'ૐ',
-    'ઃ',
-    'ં',
-    'ઁ',
-    '।',
-    '॥',
-  ];
-
-  static const List<String> consonantExtRow2 = [
-    'ળ',
-    'ક્ષ',
-    'જ્ઞ',
-    'ત્ર',
-    'શ્ર',
-    'દ્દ',
-    'દ્ધ',
-    'સ્ત્ર',
-    'ક્ર',
-    'પ્ર',
-  ];
-
-  static const List<String> consonantExtRow3 = [
-    '્ર',
-    '્ય',
-    '્વ',
-    '્લ',
-    '્ન',
-    '્મ',
-    '્હ',
-    '્ત',
-    '્દ',
-  ];
-
   /// All character rows for main layout
   static const List<List<String>> mainLayout = [
     mainRow1,
@@ -134,12 +82,6 @@ class GujaratiLayout {
     '9',
     '0',
   ];
-
-  /// Bottom action keys (left of space)
-  static const List<String> bottomLeftKeys = ['શ', 'સ'];
-
-  /// Bottom action key (right of space)
-  static const String bottomRightKey = 'હ';
 
   // ─── Vowel signs (માત્રા) ─────────────────────────────────
 
@@ -186,29 +128,6 @@ class GujaratiLayout {
     [',', '.', '\\', '|', '<', '>', '[', ']', '।', 'BACKSPACE'],
   ];
 
-  static const List<String> punctuationKeys = [
-    '.',
-    ',',
-    '?',
-    '!',
-    ':',
-    ';',
-    '-',
-    '(',
-    ')',
-    '"',
-    '\'',
-    '/',
-    '@',
-    '#',
-    '₹',
-    '%',
-    '+',
-    '=',
-    '।',
-    'ૐ',
-  ];
-
   static const List<String> allConsonants = [
     'ક',
     'ખ',
@@ -252,17 +171,5 @@ class GujaratiLayout {
 
   static bool isConsonant(String char) {
     return allConsonants.contains(char);
-  }
-
-  static bool isMatra(String char) {
-    if (char.isEmpty) return false;
-    final code = char.codeUnitAt(0);
-    return code >= 0x0ABE && code <= 0x0ACD;
-  }
-
-  static bool isGujaratiChar(String char) {
-    if (char.isEmpty) return false;
-    final code = char.codeUnitAt(0);
-    return code >= 0x0A80 && code <= 0x0AFF;
   }
 }

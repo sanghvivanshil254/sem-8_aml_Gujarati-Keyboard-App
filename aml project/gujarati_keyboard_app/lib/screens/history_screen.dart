@@ -4,12 +4,12 @@
 
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/keyboard_provider.dart';
 import '../services/database_service.dart';
 import '../services/training_file_picker_service.dart';
+import '../widgets/import_progress_card.dart';
 
 class _TrainingImportChunkItem {
   final TrainingImportEntry entry;
@@ -75,8 +75,10 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   List<TypingHistoryEntry> _history = [];
   List<WordFrequency> _topWords = [];
+  List<WordFrequency> _topImportedWords = [];
   List<TrainingImportEntry> _trainingImports = [];
   final Map<String, bool> _expandedTrainingGroups = {};
+  bool _includeTrainingData = false;
   bool _isLoading = true;
 
   @override
@@ -140,6 +142,10 @@ class _HistoryScreenState extends State<HistoryScreen>
     final fileImportSvc = provider.fileImportService;
     final history = await _dbService.getRecentHistory(limit: 60);
     final topWords = await _dbService.getTopWords(limit: 20);
+    final topImportedWords = await _dbService.getTopImportedWords(limit: 20);
+    final includePref = await _dbService.getPreference(
+      'include_training_in_history',
+    );
     List<TrainingImportEntry> trainingImports = [];
     try {
       trainingImports = await fileImportSvc.listTrainingImports();
@@ -150,10 +156,20 @@ class _HistoryScreenState extends State<HistoryScreen>
       setState(() {
         _history = history;
         _topWords = topWords;
+        _topImportedWords = topImportedWords;
         _trainingImports = trainingImports;
+        _includeTrainingData = includePref == '1';
         _isLoading = false;
       });
     }
+  }
+
+  Future<void> _setIncludeTrainingData(bool value) async {
+    setState(() => _includeTrainingData = value);
+    await _dbService.setPreference(
+      'include_training_in_history',
+      value ? '1' : '0',
+    );
   }
 
   @override
@@ -223,19 +239,56 @@ class _HistoryScreenState extends State<HistoryScreen>
           ? const Center(
               child: CircularProgressIndicator(color: Color(0xFF0A84FF)),
             )
-          : TabBarView(
-              controller: _tabController,
+          : Column(
               children: [
-                _buildHistoryTab(),
-                _buildFrequentWordsTab(),
-                _buildTrainingDataTab(),
+                Container(
+                  color: const Color(0xFF141416),
+                  child: SwitchListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                    title: const Text(
+                      'ટ્રેનિંગ ડેટા બતાવો',
+                      style: TextStyle(color: Colors.white, fontSize: 13),
+                    ),
+                    subtitle: const Text(
+                      'ઇતિહાસ અને શબ્દો બંનેમાં ઉમેરો / દૂર કરો',
+                      style: TextStyle(color: Color(0xFF8E8E93), fontSize: 11),
+                    ),
+                    value: _includeTrainingData,
+                    activeThumbColor: const Color(0xFF0A84FF),
+                    onChanged: _setIncludeTrainingData,
+                  ),
+                ),
+                const Divider(color: Color(0xFF2C2C2E), height: 1),
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabController,
+                    children: [
+                      _buildHistoryTab(),
+                      _buildFrequentWordsTab(),
+                      _buildTrainingDataTab(),
+                    ],
+                  ),
+                ),
               ],
             ),
     );
   }
 
   Widget _buildHistoryTab() {
-    if (_history.isEmpty) {
+    final items = <TypingHistoryEntry>[
+      ..._history,
+      if (_includeTrainingData)
+        ..._trainingImports.map(
+          (t) => TypingHistoryEntry(
+            text: '${t.fileName} (${t.wordsImported} શબ્દો)',
+            prediction: 'ટ્રેનિંગ',
+            timestamp: t.importedAt,
+          ),
+        ),
+    ]..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
+    if (items.isEmpty) {
       return const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -253,11 +306,11 @@ class _HistoryScreenState extends State<HistoryScreen>
 
     return ListView.separated(
       padding: const EdgeInsets.all(16),
-      itemCount: _history.length,
+      itemCount: items.length,
       separatorBuilder: (_, _) =>
           const Divider(color: Color(0xFF2C2C2E), height: 1),
       itemBuilder: (context, index) {
-        final entry = _history[index];
+        final entry = items[index];
         return ListTile(
           contentPadding: const EdgeInsets.symmetric(vertical: 4),
           title: Text(
@@ -286,7 +339,22 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Widget _buildFrequentWordsTab() {
-    if (_topWords.isEmpty) {
+    final mergedMap = <String, int>{};
+    for (final wf in _topWords) {
+      mergedMap.update(wf.word, (c) => c + wf.frequency, ifAbsent: () => wf.frequency);
+    }
+    if (_includeTrainingData) {
+      for (final wf in _topImportedWords) {
+        mergedMap.update(wf.word, (c) => c + wf.frequency, ifAbsent: () => wf.frequency);
+      }
+    }
+    final displayWords = mergedMap.entries
+        .map((e) => WordFrequency(word: e.key, frequency: e.value))
+        .toList()
+      ..sort((a, b) => b.frequency.compareTo(a.frequency));
+    final topDisplay = displayWords.take(20).toList(growable: false);
+
+    if (topDisplay.isEmpty) {
       return const Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -304,10 +372,10 @@ class _HistoryScreenState extends State<HistoryScreen>
 
     return ListView.builder(
       padding: const EdgeInsets.all(16),
-      itemCount: _topWords.length,
+      itemCount: topDisplay.length,
       itemBuilder: (context, index) {
-        final wf = _topWords[index];
-        final maxFreq = _topWords.first.frequency;
+        final wf = topDisplay[index];
+        final maxFreq = topDisplay.first.frequency;
         final ratio = wf.frequency / maxFreq;
 
         return Padding(
@@ -356,12 +424,15 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Widget _buildTrainingDataTab() {
-    final provider = Provider.of<KeyboardProvider>(context);
+    final provider = context.read<KeyboardProvider>();
+    final isImporting = context.select<KeyboardProvider, bool>(
+      (p) => p.isImporting,
+    );
     final trainingGroups = _groupTrainingImports(_trainingImports);
     if (_trainingImports.isEmpty) {
       return Column(
         children: [
-          if (provider.isImporting) _buildImportProgress(provider),
+          if (isImporting) ImportProgressCard(provider: provider),
           Expanded(
             child: Center(
               child: Column(
@@ -385,7 +456,7 @@ class _HistoryScreenState extends State<HistoryScreen>
                   ),
                   SizedBox(height: 16),
                   FilledButton.icon(
-                    onPressed: provider.isImporting
+                    onPressed: isImporting
                         ? null
                         : () => _pickAndImportTxtFile(provider),
                     icon: const Icon(Icons.description_outlined),
@@ -401,7 +472,7 @@ class _HistoryScreenState extends State<HistoryScreen>
 
     return Column(
       children: [
-        if (provider.isImporting) _buildImportProgress(provider),
+        if (isImporting) ImportProgressCard(provider: provider),
         Expanded(
           child: RefreshIndicator(
             color: const Color(0xFF0A84FF),
@@ -503,7 +574,9 @@ class _HistoryScreenState extends State<HistoryScreen>
         : group.chunks.take(3).toList(growable: false);
 
     return [
-      ...visibleChunks.map(_buildTrainingChunkCard),
+      ...visibleChunks.map(
+        (chunk) => _buildTrainingChunkCard(chunk, group.totalChunks),
+      ),
       if (group.chunks.length > 3)
         Padding(
           padding: const EdgeInsets.only(top: 8),
@@ -530,7 +603,10 @@ class _HistoryScreenState extends State<HistoryScreen>
     ];
   }
 
-  Widget _buildTrainingChunkCard(_TrainingImportChunkItem chunk) {
+  Widget _buildTrainingChunkCard(
+    _TrainingImportChunkItem chunk,
+    int groupTotalChunks,
+  ) {
     final preview = _previewText(chunk.entry.cleanedText);
     return Container(
       width: double.infinity,
@@ -549,7 +625,7 @@ class _HistoryScreenState extends State<HistoryScreen>
               Expanded(
                 child: Text(
                   chunk.isChunked
-                      ? '${chunk.label} · ${chunk.entry.fileName}'
+                      ? 'ભાગ ${chunk.chunkIndex}/$groupTotalChunks · ${chunk.entry.fileName}'
                       : chunk.entry.fileName,
                   style: const TextStyle(
                     color: Colors.white,
@@ -653,7 +729,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   ({String sourceFileName, int chunkIndex, int totalChunks, bool isChunked})
   _parseTrainingChunkName(String fileName) {
     final match = RegExp(
-      r'^(.*) \(ભાગ (\d+)/(\d+)\)(\.[^.]+)?$',
+      r'^(.*) \(ભાગ (\d+)(?:/(\d+))?\)(\.[^.]+)?$',
     ).firstMatch(fileName);
     if (match == null) {
       return (
@@ -666,135 +742,13 @@ class _HistoryScreenState extends State<HistoryScreen>
 
     final stem = (match.group(1) ?? '').trim();
     final extension = match.group(4) ?? '';
+    final chunkIndex = int.tryParse(match.group(2) ?? '1') ?? 1;
+    final totalChunks = int.tryParse(match.group(3) ?? '') ?? chunkIndex;
     return (
       sourceFileName: '$stem$extension',
-      chunkIndex: int.tryParse(match.group(2) ?? '1') ?? 1,
-      totalChunks: int.tryParse(match.group(3) ?? '1') ?? 1,
+      chunkIndex: chunkIndex,
+      totalChunks: totalChunks,
       isChunked: true,
-    );
-  }
-
-  Widget _buildImportProgress(KeyboardProvider provider) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF2C2C2E)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  provider.importProgressFileName ?? 'TXT ઇમ્પોર્ટ',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                '${provider.importProgressPercent}%',
-                style: const TextStyle(
-                  color: Color(0xFF0A84FF),
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: provider.importProgress,
-              minHeight: 8,
-              backgroundColor: const Color(0xFF2C2C2E),
-              color: const Color(0xFF0A84FF),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            provider.importIsChunked
-                ? '${provider.importProgressStatus ?? ''} · 5 MB ચંક્સ'
-                : (provider.importProgressStatus ?? 'ઇમ્પોર્ટ ચાલી રહ્યું છે'),
-            style: const TextStyle(color: Color(0xFF8E8E93), fontSize: 12),
-          ),
-          if (provider.importChunks.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            ...provider.importChunks.map(_buildChunkTile),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildChunkTile(ImportChunkViewState chunk) {
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: chunk.isActive
-            ? const Color(0xFF20243A)
-            : const Color(0xFF151518),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: chunk.isCompleted
-              ? const Color(0xFF34C759)
-              : (chunk.isActive
-                    ? const Color(0xFF0A84FF)
-                    : const Color(0xFF2C2C2E)),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  chunk.fileName,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                '${chunk.percent}%',
-                style: const TextStyle(color: Color(0xFF8E8E93), fontSize: 12),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: chunk.progress,
-              minHeight: 8,
-              backgroundColor: const Color(0xFF2C2C2E),
-              color: chunk.isCompleted
-                  ? const Color(0xFF34C759)
-                  : const Color(0xFF0A84FF),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            chunk.status,
-            style: const TextStyle(color: Color(0xFF8E8E93), fontSize: 12),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1099,41 +1053,9 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Future<void> _pickAndImportTxtFile(KeyboardProvider provider) async {
-    final picked = await _trainingFilePickerService.pickTxtFile();
-    if (picked == null || !mounted) return;
-
-    final validationError = provider.fileImportService.validateTxtFile(
-      fileName: picked.fileName,
-      fileSizeBytes: picked.sizeBytes,
-    );
-    if (validationError != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(validationError)));
-      return;
-    }
-
-    final result = kIsWeb || picked.path == null
-        ? await provider.importTxtBytes(
-            picked.bytes ?? Uint8List(0),
-            picked.fileName,
-          )
-        : await provider.importFile(picked.path!);
-
+    await pickAndImportTxtFile(context, provider, _trainingFilePickerService);
     if (!mounted) return;
     await _loadData(provider);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          result.success
-              ? result.wasChunked
-                    ? '${picked.fileName} ના ${result.totalChunks} ભાગમાંથી ${result.wordsImported} શબ્દો ટ્રેનિંગમાં ઉમેરાયા'
-                    : '${picked.fileName} માંથી ${result.wordsImported} શબ્દો ટ્રેનિંગમાં ઉમેરાયા'
-              : (result.error ?? 'ઇમ્પોર્ટ નિષ્ફળ'),
-        ),
-      ),
-    );
   }
 
   String _formatDate(DateTime date) {

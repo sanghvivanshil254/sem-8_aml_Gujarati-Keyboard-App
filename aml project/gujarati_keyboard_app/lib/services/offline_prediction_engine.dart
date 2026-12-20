@@ -189,7 +189,6 @@ class OfflinePredictionEngine {
         limit: count + 2,
       );
       for (final wf in dbMatches) {
-        if (wf.word.startsWith('_bg_')) continue;
         if (wf.word != lastWord && seen.add(wf.word)) {
           results.add(wf.word);
         }
@@ -230,7 +229,6 @@ class OfflinePredictionEngine {
           limit: 20,
         );
         for (final wf in [...importedFollowing, ...dbFollowing]) {
-          if (wf.word.startsWith('_bg_')) continue;
           if (seen.add(wf.word)) results.add(wf.word);
           if (results.length >= count * 2) break;
         }
@@ -263,13 +261,6 @@ class OfflinePredictionEngine {
     await _dbService!.recordWordUsage(bigramKey);
   }
 
-  /// Record an imported training bigram separately from typed bigrams.
-  Future<void> recordTrainingBigram(String word1, String word2) async {
-    if (_dbService == null) return;
-    final bigramKey = '$trainingBigramPrefix${word1}_$word2';
-    await _dbService!.incrementFrequencyKey(bigramKey);
-  }
-
   /// Get learned bigram suggestions from user's typing patterns.
   Future<List<String>> getLearnedBigrams(
     String contextWord, {
@@ -281,23 +272,29 @@ class OfflinePredictionEngine {
     final typedMatches = await _dbService!.getWordsWithPrefix(
       typedPrefix,
       limit: limit,
+      excludeInternal: false,
     );
     final importedMatches = await _dbService!.getWordsWithPrefix(
       importedPrefix,
       limit: limit,
+      excludeInternal: false,
     );
 
     final results = <String>[];
     final seen = <String>{};
-    for (final wf in [...importedMatches, ...typedMatches]) {
-      final normalized = wf.word
-          .replaceFirst(importedPrefix, '')
-          .replaceFirst(typedPrefix, '');
-      if (normalized.isNotEmpty && seen.add(normalized)) {
-        results.add(normalized);
+    void addMatches(List<WordFrequency> matches, String prefix) {
+      for (final wf in matches) {
+        if (results.length >= limit) break;
+        if (!wf.word.startsWith(prefix)) continue;
+        final normalized = wf.word.substring(prefix.length);
+        if (normalized.isNotEmpty && seen.add(normalized)) {
+          results.add(normalized);
+        }
       }
-      if (results.length >= limit) break;
     }
+
+    addMatches(importedMatches, importedPrefix);
+    addMatches(typedMatches, typedPrefix);
     return results;
   }
 }

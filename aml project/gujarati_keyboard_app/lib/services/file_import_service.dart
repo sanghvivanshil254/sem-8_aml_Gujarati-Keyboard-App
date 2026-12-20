@@ -73,6 +73,29 @@ class FileImportProgress {
 
 typedef ImportProgressCallback = void Function(FileImportProgress progress);
 
+String _sanitizeGujaratiTextIsolate(String text) {
+  final buffer = StringBuffer();
+  var lastWasSpace = false;
+  for (final rune in text.runes) {
+    if ((rune >= 0x0A80 && rune <= 0x0AFF) || // Gujarati Unicode block
+        (rune >= 0x0AE6 && rune <= 0x0AEF) || // Gujarati digits
+        rune == 0x0964 || // Devanagari danda ।
+        rune == 0x002C || // ,
+        rune == 0x002E || // .
+        rune == 0x003F || // ?
+        rune == 0x0021) {
+      buffer.writeCharCode(rune);
+      lastWasSpace = false;
+    } else if (rune == 0x20 || rune == 0x0A || rune == 0x0D || rune == 0x09) {
+      if (!lastWasSpace) {
+        buffer.write(' ');
+        lastWasSpace = true;
+      }
+    }
+  }
+  return buffer.toString().trim();
+}
+
 class _PreparedImportChunk {
   final String fileName;
   final String text;
@@ -132,6 +155,16 @@ class FileImportService {
         );
       }
 
+      final lineStream = await file_reader.openTextLineStream(filePath);
+      if (lineStream != null) {
+        return await _importFromLineStream(
+          lineStream,
+          fileName: fileName,
+          totalFileBytes: size ?? 0,
+          onProgress: onProgress,
+        );
+      }
+
       final bytes = await _readFileBytes(filePath);
       if (bytes == null) {
         return FileImportResult(
@@ -188,6 +221,110 @@ class FileImportService {
     }
   }
 
+  Future<FileImportResult> _importFromLineStream(
+    Stream<String> lineStream, {
+    required String fileName,
+    required int totalFileBytes,
+    ImportProgressCallback? onProgress,
+  }) async {
+    final buffer = StringBuffer();
+    var chunkBytes = 0;
+    var processedBytes = 0;
+    var chunkIndex = 0;
+    var totalWords = 0;
+    var totalBigrams = 0;
+    final chunkFileNames = <String>[];
+
+    Future<void> flushChunk() async {
+      final chunkText = buffer.toString().trim();
+      buffer.clear();
+      final bytesInChunk = chunkBytes;
+      chunkBytes = 0;
+      if (chunkText.isEmpty) return;
+
+      chunkIndex++;
+      final ext = path.extension(fileName);
+      final stem = ext.isEmpty
+          ? fileName
+          : fileName.substring(0, fileName.length - ext.length);
+      final chunkName = '$stem (ભાગ $chunkIndex)$ext';
+      chunkFileNames.add(chunkName);
+      final wordCount = await _syncService.importTrainingTextForLearning(
+        chunkText,
+      );
+      final words = chunkText
+          .split(RegExp(r'\s+'))
+          .where((w) => w.isNotEmpty)
+          .length;
+      final bigramCount = words > 1 ? words - 1 : 0;
+
+      try {
+        await saveTrainingData(
+          chunkText,
+          chunkName,
+          wordsImported: wordCount,
+          bigramsLearned: bigramCount,
+        );
+      } catch (e) {
+        debugPrint('Could not save streamed training chunk: $e');
+      }
+
+      totalWords += wordCount;
+      totalBigrams += bigramCount;
+      processedBytes += bytesInChunk;
+
+      final progress = totalFileBytes > 0
+          ? (processedBytes / totalFileBytes).clamp(0.0, 1.0)
+          : 1.0;
+      onProgress?.call(
+        FileImportProgress(
+          fileName: fileName,
+          progress: progress,
+          processedBytes: processedBytes,
+          totalBytes: totalFileBytes,
+          completedChunks: chunkIndex,
+          totalChunks: chunkIndex,
+          isChunked: chunkIndex > 1,
+          currentChunkIndex: chunkIndex,
+          currentChunkFileName: chunkName,
+          currentChunkProgress: 1,
+          chunkFileNames: List<String>.unmodifiable(chunkFileNames),
+        ),
+      );
+    }
+
+    await for (final line in lineStream) {
+      final cleanedLine = _sanitizeGujaratiTextIsolate(line);
+      if (cleanedLine.isEmpty) continue;
+      final lineBytes = utf8.encode(cleanedLine).length + 1;
+      if (chunkBytes > 0 && chunkBytes + lineBytes > chunkSizeBytes) {
+        await flushChunk();
+      }
+      if (buffer.isNotEmpty) buffer.write(' ');
+      buffer.write(cleanedLine);
+      chunkBytes += lineBytes;
+    }
+    await flushChunk();
+
+    if (totalWords == 0) {
+      return FileImportResult(
+        wordsImported: 0,
+        bigramsLearned: 0,
+        fileName: fileName,
+        success: false,
+        error: 'કોઈ ગુજરાતી ટેક્સ્ટ મળ્યો નથી',
+      );
+    }
+
+    return FileImportResult(
+      wordsImported: totalWords,
+      bigramsLearned: totalBigrams,
+      fileName: fileName,
+      totalChunks: chunkIndex,
+      wasChunked: chunkIndex > 1,
+    );
+  }
+
   Future<Uint8List?> _readFileBytes(String path) async {
     try {
       return await file_reader.readFileBytes(path);
@@ -235,8 +372,10 @@ class FileImportService {
     ImportProgressCallback? onProgress,
   ]) async {
     try {
-      // Clean the text
-      final cleaned = sanitizeGujaratiText(text);
+      // Offload large text sanitization so multi-MB files don't stall the UI isolate.
+      final cleaned = text.length > 50000
+          ? await compute(_sanitizeGujaratiTextIsolate, text)
+          : _sanitizeGujaratiTextIsolate(text);
       if (cleaned.isEmpty) {
         return FileImportResult(
           wordsImported: 0,
@@ -443,29 +582,8 @@ class FileImportService {
   }
 
   /// Clean text: keep only Gujarati characters, spaces, and basic punctuation.
-  String sanitizeGujaratiText(String text) {
-    final buffer = StringBuffer();
-    var lastWasSpace = false;
-    for (final rune in text.runes) {
-      if ((rune >= 0x0A80 && rune <= 0x0AFF) || // Gujarati Unicode block
-          (rune >= 0x0AE6 && rune <= 0x0AEF) || // Gujarati digits
-          rune == 0x0964 || // Devanagari danda ।
-          rune == 0x002C || // ,
-          rune == 0x002E || // .
-          rune == 0x003F || // ?
-          rune == 0x0021) {
-        // !
-        buffer.writeCharCode(rune);
-        lastWasSpace = false;
-      } else if (rune == 0x20 || rune == 0x0A || rune == 0x0D || rune == 0x09) {
-        if (!lastWasSpace) {
-          buffer.write(' ');
-          lastWasSpace = true;
-        }
-      }
-    }
-    return buffer.toString().trim();
-  }
+  String sanitizeGujaratiText(String text) =>
+      _sanitizeGujaratiTextIsolate(text);
 
   /// Save imported text (no-op on web, logged on other platforms).
   Future<void> saveTrainingData(
@@ -504,6 +622,7 @@ class FileImportService {
   Future<void> clearTrainingImports() async {
     await _dbService.clearTrainingImports();
     await _dbService.clearImportedLearningData();
+    _syncService.clearCache();
   }
 
   /// Update an existing saved training data entry and rebuild imported learning.
@@ -545,13 +664,15 @@ class FileImportService {
     );
   }
 
-  /// Rebuild imported-learning keys from saved training data records.
+  /// Rebuild imported-learning keys one record at a time to bound peak memory.
   Future<void> rebuildImportedLearning() async {
     await _dbService.clearImportedLearningData();
-    final saved = await _dbService.getTrainingImports(limit: 1000);
-    for (final entry in saved) {
-      if (entry.cleanedText.trim().isEmpty) continue;
+    final ids = await _dbService.getTrainingImportIds(limit: 1000);
+    for (final id in ids) {
+      final entry = await _dbService.getTrainingImportById(id);
+      if (entry == null || entry.cleanedText.trim().isEmpty) continue;
       await _syncService.importTrainingTextForLearning(entry.cleanedText);
     }
+    _syncService.clearCache();
   }
 }

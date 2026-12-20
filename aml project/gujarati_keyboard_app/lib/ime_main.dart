@@ -65,7 +65,8 @@ class _IMEKeyboardViewState extends State<IMEKeyboardView> {
     // Fixed key height — no feedback loop through imePanelHeightDp.
     final rows = provider.showNumbers
         ? KeyboardMetrics.portraitSymbolRows
-        : KeyboardMetrics.portraitMainRows;
+        : KeyboardMetrics.portraitMainRows +
+              (provider.showNumberRow ? 1.0 : 0.0);
     const desiredKeyHeight = KeyboardMetrics.portraitFixedKeyHeight;
 
     final suggestionsH = provider.showSuggestionBar
@@ -120,12 +121,8 @@ class _IMEKeyboardViewState extends State<IMEKeyboardView> {
         final insetBottom = safeBottom > gestureBottom
             ? safeBottom
             : gestureBottom;
-        final baseBottomGap = isLandscape ? 8.0 : 14.0;
-        // In portrait, some OEM builds report large nav bar insets; do not
-        // over-clamp or the system bar can visually overlap the keyboard.
-        final bottomGap = insetBottom > baseBottomGap
-            ? insetBottom
-            : baseBottomGap;
+        // Android already places the IME window above the nav bar when insetBottom == 0.
+        final bottomGap = insetBottom;
 
         final targetHeight = _computeTargetHeight(
           provider: provider,
@@ -173,15 +170,18 @@ class _IMEKeyboardViewState extends State<IMEKeyboardView> {
             color: Colors.transparent,
             child: Align(
               alignment: Alignment.bottomCenter,
-              child: SizedBox(
-                width: constraints.maxWidth,
-                height: panelHeight,
-                child: Padding(
-                  padding: EdgeInsets.only(bottom: bottomGap),
-                  child: SizedBox(
-                    width: constraints.maxWidth,
-                    height: keyboardHeight,
-                    child: const GujaratiKeyboard(),
+              child: ColoredBox(
+                color: const Color(0xFF1B1B1D),
+                child: SizedBox(
+                  width: constraints.maxWidth,
+                  height: panelHeight,
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: bottomGap),
+                    child: SizedBox(
+                      width: constraints.maxWidth,
+                      height: keyboardHeight,
+                      child: const GujaratiKeyboard(),
+                    ),
                   ),
                 ),
               ),

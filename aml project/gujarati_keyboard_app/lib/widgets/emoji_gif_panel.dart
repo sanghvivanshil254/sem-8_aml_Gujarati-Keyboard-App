@@ -1748,8 +1748,8 @@ class _EmojiGifPanelState extends State<EmojiGifPanel>
   bool _showMiniKeyboard = true; // false = hide keyboard, show results
   int _symbolPage = 0; // 0 = ABC, 1 = symbols page 1, 2 = symbols page 2
 
-  // Tenor API
-  static const _tenorApiKey = 'AIzaSyAyimkuYQYF_FXVALexPuGQctUWRURdCYQ';
+  // Tenor API (pass via --dart-define=TENOR_API_KEY=... so secrets aren't in source)
+  static const _tenorApiKey = String.fromEnvironment('TENOR_API_KEY');
   static const _tenorBase = 'https://tenor.googleapis.com/v2';
   static const int _gifFetchLimit = 12;
   static const int _gifPreviewCacheWidth = 240;
@@ -1911,18 +1911,20 @@ class _EmojiGifPanelState extends State<EmojiGifPanel>
 
   // ── GIF API ────────────────────────────────────────────────
 
-  Future<void> _loadTrendingGifs() async {
+  Future<void> _fetchGifs(Uri uri) async {
+    if (_tenorApiKey.isEmpty) {
+      setState(() {
+        _isLoadingGifs = false;
+        _gifError = 'Tenor API key સેટ નથી (--dart-define=TENOR_API_KEY=...)';
+      });
+      return;
+    }
     setState(() {
       _isLoadingGifs = true;
       _gifError = null;
     });
     try {
-      final uri = Uri.parse(
-        '$_tenorBase/featured?key=$_tenorApiKey&limit=$_gifFetchLimit&media_filter=tinygif',
-      );
-      debugPrint('Tenor request: $uri');
       final resp = await http.get(uri).timeout(const Duration(seconds: 8));
-      debugPrint('Tenor response: ${resp.statusCode}');
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
         final results = (data['results'] as List?) ?? [];
@@ -1930,48 +1932,32 @@ class _EmojiGifPanelState extends State<EmojiGifPanel>
         _gifError = null;
       } else {
         _gifError = 'Tenor API error (${resp.statusCode})';
-        debugPrint('Tenor trending failed: ${resp.statusCode} ${resp.body}');
       }
     } catch (e) {
       _gifError = 'નેટવર્ક ભૂલ: $e';
-      debugPrint('Tenor trending error: $e');
+      debugPrint('Tenor request error: $e');
     }
     if (mounted) setState(() => _isLoadingGifs = false);
   }
 
+  Future<void> _loadTrendingGifs() {
+    final uri = Uri.parse(
+      '$_tenorBase/featured?key=$_tenorApiKey&limit=$_gifFetchLimit&media_filter=tinygif',
+    );
+    return _fetchGifs(uri);
+  }
+
   Future<void> _searchGifs(String query) async {
     if (query.trim().isEmpty) {
-      _loadTrendingGifs();
-      return;
+      return _loadTrendingGifs();
     }
     if (query == _lastGifQuery) return;
     _lastGifQuery = query;
-    setState(() {
-      _isLoadingGifs = true;
-      _gifError = null;
-    });
-    try {
-      final uri = Uri.parse(
-        '$_tenorBase/search?key=$_tenorApiKey&q=${Uri.encodeComponent(query)}'
-        '&limit=$_gifFetchLimit&media_filter=tinygif',
-      );
-      debugPrint('Tenor search: $uri');
-      final resp = await http.get(uri).timeout(const Duration(seconds: 8));
-      debugPrint('Tenor search response: ${resp.statusCode}');
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body);
-        final results = (data['results'] as List?) ?? [];
-        _gifs = results.map((r) => _GifItem.fromTenor(r)).toList();
-        _gifError = null;
-      } else {
-        _gifError = 'Tenor API error (${resp.statusCode})';
-        debugPrint('Tenor search failed: ${resp.statusCode} ${resp.body}');
-      }
-    } catch (e) {
-      _gifError = 'નેટવર્ક ભૂલ: $e';
-      debugPrint('Tenor search error: $e');
-    }
-    if (mounted) setState(() => _isLoadingGifs = false);
+    final uri = Uri.parse(
+      '$_tenorBase/search?key=$_tenorApiKey&q=${Uri.encodeComponent(query)}'
+      '&limit=$_gifFetchLimit&media_filter=tinygif',
+    );
+    return _fetchGifs(uri);
   }
 
   void _onGifTagTap(String tag) {
@@ -2360,7 +2346,6 @@ class _EmojiGifPanelState extends State<EmojiGifPanel>
                     horizontal: 6,
                     vertical: 4,
                   ),
-                  cacheExtent: 280,
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
                     mainAxisSpacing: 6,

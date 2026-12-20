@@ -29,10 +29,7 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
 
-        // Only include ABIs that matter — drops ~30MB of unused native .so files
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
+        // Only filter ABIs in release builds so x86_64 emulators work in debug
     }
 
     buildTypes {
@@ -44,6 +41,9 @@ android {
             // Enable R8 code shrinking, resource shrinking, and obfuscation
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -61,9 +61,10 @@ android {
 
     // Split APK per ABI — each APK carries only one arch's native libs
     // arm64-v8a APK will be ~40MB smaller than universal
+    val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
     splits {
         abi {
-            isEnable = true
+            isEnable = isReleaseBuild
             reset()
             include("arm64-v8a", "armeabi-v7a")
             isUniversalApk = true  // also produce a universal APK as fallback

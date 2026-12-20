@@ -1,12 +1,16 @@
 // File reader for mobile/desktop platforms using dart:io
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-Future<String?> readFileContent(String path) async {
+Future<Stream<String>?> openTextLineStream(String path) async {
   try {
     final file = File(path);
     if (await file.exists()) {
-      return await file.readAsString();
+      return file
+          .openRead()
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .transform(const LineSplitter());
     }
   } catch (_) {}
   return null;

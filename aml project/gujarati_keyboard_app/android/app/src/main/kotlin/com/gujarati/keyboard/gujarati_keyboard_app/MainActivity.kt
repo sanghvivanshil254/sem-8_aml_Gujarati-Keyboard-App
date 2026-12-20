@@ -2,7 +2,6 @@ package com.gujarati.keyboard.gujarati_keyboard_app
 
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import io.flutter.embedding.android.FlutterActivity
@@ -49,13 +48,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun isKeyboardActive(): Boolean {
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         val currentInputMethod = Settings.Secure.getString(
             contentResolver,
             Settings.Secure.DEFAULT_INPUT_METHOD
         )
-        val packageName = packageName
-        
         return currentInputMethod?.contains(packageName) == true
     }
 

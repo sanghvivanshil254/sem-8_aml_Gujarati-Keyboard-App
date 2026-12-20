@@ -1,6 +1,6 @@
 // Gujarati Keyboard App - LRU Prediction Cache
 // ===============================================
-// Thread-safe, size-bounded cache for prediction results.
+// In-memory, size-bounded LRU cache for prediction results.
 // Avoids re-running the entire prediction pipeline for
 // recently-seen prefixes and contexts.
 
@@ -75,17 +75,6 @@ class PredictionCache {
 
   /// Number of cached entries.
   int get length => _map.length;
-
-  /// Invalidate entries whose key starts with [prefix].
-  void invalidatePrefix(String prefix) {
-    final keysToRemove = <String>[];
-    for (final key in _map.keys) {
-      if (key.startsWith(prefix)) keysToRemove.add(key);
-    }
-    for (final key in keysToRemove) {
-      _map.remove(key);
-    }
-  }
 }
 
 class _CacheEntry {
